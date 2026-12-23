@@ -1,0 +1,310 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  DeleteOutlined,
+  LockOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
+import { Button } from 'antd';
+import { CleanConfirmModal, type ConfirmCleanItem } from '../components/CleanConfirmModal';
+import { CleanResultModal } from '../components/CleanResultModal';
+import { EmptyState } from '../components/EmptyState';
+import { LoadingPanel } from '../components/LoadingPanel';
+import { ModeControl } from '../components/ModeControl';
+import { PageIntro } from '../components/PageIntro';
+import { RelaunchButton } from '../components/RelaunchButton';
+import { CleanupRow } from './components/CleanupRow';
+import {
+  formatBytes,
+  formatCount,
+} from '../lib/format';
+import { groupByRisk, RISK_META } from '../lib/rules';
+import { useCleanup } from '../lib/store/cleanup';
+import type { CleanResult, CleanTransport } from '../lib/types';
+
+const PAGE_TITLE = (
+  <>
+    清理建议，
+    <br />
+    按风险分三层。
+  </>
+);
+
+const PAGE_DESCRIPTION =
+  '安全项默认勾选，谨慎项需要你确认，高风险项只给建议。每项都能展开查看理由与路径，清理前还会再确认。';
+
+export default function CleanupPage() {
+  const ready = useCleanup((state) => state.ready);
+  const report = useCleanup((state) => state.report);
+  const scanning = useCleanup((state) => state.scanning);
+  const scanLabel = useCleanup((state) => state.scanLabel);
+  const selectedRuleIds = useCleanup((state) => state.selectedRuleIds);
+  const toggleRule = useCleanup((state) => state.toggleRule);
+  const selectSafeRules = useCleanup((state) => state.selectSafeRules);
+  const clearRuleSelection = useCleanup((state) => state.clearRuleSelection);
+  const cleaning = useCleanup((state) => state.cleaning);
+  const isDesktop = useCleanup((state) => state.isDesktop);
+  const cleanRules = useCleanup((state) => state.cleanRules);
+
+  const [mode, setMode] = useState<CleanTransport>('permanent');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [resultOpen, setResultOpen] = useState(false);
+  const [result, setResult] = useState<CleanResult | null>(null);
+  const [processing, setProcessing] = useState(false);
+
+  const items = useMemo(() => {
+    if (!report) {
+      return [];
+    }
+
+    return report.items.filter(
+      (item) => item.risk === 'risky' || item.exists,
+    );
+  }, [report]);
+
+  const groups = useMemo(() => groupByRisk(items), [items]);
+
+  if (!ready) {
+    return (
+      <div className="app-page">
+        <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
+        <LoadingPanel />
+      </div>
+    );
+  }
+
+  if (!report) {
+    return (
+      <div className="app-page">
+        <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
+        {scanning ? (
+          <LoadingPanel label={scanLabel || '正在扫描 C 盘…'} />
+        ) : (
+          <EmptyState
+            icon={<DeleteOutlined />}
+            title="还没有可展示的清理建议"
+            description="先扫描一次 C 盘，DriveTidy 会按风险整理临时文件、缓存与系统项目。"
+            action={
+              <Button
+                type="primary"
+                onClick={() => {
+                  void useCleanup.getState().scanAll();
+                }}
+              >
+                开始扫描
+              </Button>
+            }
+          />
+        )}
+      </div>
+    );
+  }
+
+  const selectedItems = items.filter((item) => selectedRuleIds.includes(item.ruleId));
+  const selectedCleanableItems = selectedItems.filter(
+    (item) => item.cleanable && item.exists,
+  );
+  const selectedBytes = selectedCleanableItems.reduce(
+    (sum, item) => sum + item.bytes,
+    0,
+  );
+  const selectedFiles = selectedCleanableItems.reduce(
+    (sum, item) => sum + item.fileCount,
+    0,
+  );
+  const lockedItems = items.filter(
+    (item) =>
+      item.cleanable &&
+      item.exists &&
+      item.requiresAdmin &&
+      !report.isAdmin &&
+      item.bytes > 0,
+  );
+  const confirmItems: ConfirmCleanItem[] = selectedCleanableItems.map((item) => ({
+    id: item.ruleId,
+    title: item.title,
+    bytes: item.bytes,
+    fileCount: item.fileCount,
+    risk: item.risk,
+  }));
+  const requireAck = selectedCleanableItems.some(
+    (item) => item.risk !== 'safe' || item.method === 'recycle_bin',
+  );
+  const busy = scanning || cleaning || processing;
+
+  const handleConfirm = async () => {
+    setProcessing(true);
+    try {
+      const cleaned = await cleanRules(mode);
+      setConfirmOpen(false);
+      setResult(cleaned);
+      setResultOpen(true);
+    } catch {
+      // 错误会显示在页面顶部的全局提示中，保留确认弹窗以便调整。
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  return (
+    <div className="app-page cleanup-page">
+      <PageIntro
+        eyebrow="CLEANUP PLAN"
+        title={PAGE_TITLE}
+        description={PAGE_DESCRIPTION}
+        actions={
+          <div className="cleanup-legend-card">
+            <span>
+              <strong>{formatCount(report.items.filter((item) => item.exists).length)}</strong>
+              项扫描结果
+            </span>
+            <span className="cleanup-legend-divider" />
+            <span>
+              <strong>{formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))}</strong>
+              涉及体积
+            </span>
+          </div>
+        }
+      />
+
+      {scanning ? (
+        <div className="page-scan-strip" role="status">
+          <span className="page-scan-pulse" />
+          {scanLabel || '正在重新扫描…'}
+        </div>
+      ) : null}
+
+      {lockedItems.length > 0 ? (
+        <div className="admin-callout reveal">
+          <span className="admin-callout-icon">
+            <LockOutlined />
+          </span>
+          <div className="admin-callout-copy">
+            <strong>有 {formatCount(lockedItems.length)} 项系统清理需要管理员权限</strong>
+            <span>
+              涉及 {formatBytes(lockedItems.reduce((sum, item) => sum + item.bytes, 0))}
+              。标准权限下这些项目不会被勾选，也无法清理。
+            </span>
+          </div>
+          {isDesktop ? <RelaunchButton size="small" /> : null}
+        </div>
+      ) : null}
+
+      <div className="risk-groups">
+        {groups.map((group, groupIndex) => {
+          const groupBytes = group.items.reduce((sum, item) => sum + item.bytes, 0);
+
+          return (
+            <section
+              className={`risk-group risk-group-${group.risk} reveal`}
+              key={group.risk}
+              style={{ animationDelay: `${groupIndex * 70}ms` }}
+            >
+              <div className="risk-group-head">
+                <div className="risk-group-index">
+                  0{groupIndex + 1}
+                </div>
+                <div className="risk-group-copy">
+                  <div className="risk-group-title-line">
+                    <h2>{RISK_META[group.risk].label}</h2>
+                    <span className="risk-group-count">
+                      {formatCount(group.items.length)} 项 · {formatBytes(groupBytes)}
+                    </span>
+                  </div>
+                  <p>{RISK_META[group.risk].description}</p>
+                </div>
+                {group.risk === 'safe' ? (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={selectSafeRules}
+                    disabled={busy}
+                  >
+                    全选安全项
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="rule-list">
+                {group.items.map((item) => {
+                  const isChecked = selectedRuleIds.includes(item.ruleId);
+                  const disabled =
+                    busy ||
+                    (item.requiresAdmin && !report.isAdmin) ||
+                    !item.cleanable ||
+                    !item.exists;
+
+                  return (
+                    <CleanupRow
+                      key={item.ruleId}
+                      item={item}
+                      checked={isChecked}
+                      disabled={disabled}
+                      isAdmin={report.isAdmin}
+                      onToggle={toggleRule}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <div className="selection-dock" data-testid="selection-dock">
+        <div className="selection-dock-info">
+          <div className="selection-dock-figure">
+            <strong>{formatBytes(selectedBytes)}</strong>
+            <span>
+              已选 {formatCount(selectedCleanableItems.length)} 项 · {formatCount(selectedFiles)} 个文件
+            </span>
+          </div>
+          <div className="selection-dock-mode">
+            <ModeControl value={mode} onChange={setMode} size="small" disabled={busy} />
+          </div>
+        </div>
+        <div className="selection-dock-actions">
+          <Button
+            type="text"
+            onClick={clearRuleSelection}
+            disabled={selectedRuleIds.length === 0 || busy}
+          >
+            清空选择
+          </Button>
+          <Button
+            type="primary"
+            danger={mode === 'permanent'}
+            icon={mode === 'permanent' ? <DeleteOutlined /> : <SafetyCertificateOutlined />}
+            disabled={selectedRuleIds.length === 0 || busy}
+            onClick={() => setConfirmOpen(true)}
+            data-testid="open-confirm"
+          >
+            清理所选
+          </Button>
+        </div>
+      </div>
+
+      <CleanConfirmModal
+        open={confirmOpen}
+        title="确认清理这些项目？"
+        intro="以下内容来自本次扫描。你可以先回到列表调整选择，或在此切换清理方式。"
+        items={confirmItems}
+        mode={mode}
+        onModeChange={setMode}
+        requireAck={requireAck}
+        processing={processing}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          void handleConfirm();
+        }}
+      />
+
+      <CleanResultModal
+        open={resultOpen}
+        result={result}
+        onClose={() => setResultOpen(false)}
+      />
+    </div>
+  );
+}

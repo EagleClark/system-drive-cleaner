@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DriveTidy",
+  "version": "0.1.0",
+  "identifier": "com.eagleclark.drivetidy",
+  "build": {
+    "beforeDevCommand": "pnpm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "pnpm run build",
+    "frontendDist": "../build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DriveTidy · C 盘清理助手",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 940,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "category": "Utility",
+    "copyright": "Copyright © 2026 Eagle Clark",
+    "longDescription": "DriveTidy 是一个本地优先的 Windows C 盘清理工具：按安全等级展示清理建议，谨慎删除，并可用自己的 LLM 对拿不准的文件进行辅助判断。",
+    "shortDescription": "Windows C 盘分级清理与 LLM 辅助研判工具",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": ["SimpChinese", "English"],
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

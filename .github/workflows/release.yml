@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Frontend tests
+        run: pnpm test
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build and publish release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "DriveTidy ${{ github.ref_name }}"
+          releaseBody: |
+            DriveTidy ${{ github.ref_name }}
+
+            - 按安全、谨慎、高风险三级整理 C 盘清理建议
+            - 安全项默认勾选；谨慎项需要额外确认；高风险项目只给建议
+            - 支持 OpenAI 兼容 LLM 辅助研判，只发送候选元数据
+            - 清理前二次确认，支持永久删除或移入回收站
+            - 清理记录与 LLM 配置保存在本机
+
+            安装包未做代码签名，Windows 可能显示 SmartScreen 提示。
+          releaseDraft: false
+          prerelease: false
+          args: ""

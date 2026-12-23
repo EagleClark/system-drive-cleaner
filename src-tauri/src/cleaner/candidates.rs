@@ -1,0 +1,561 @@
+use crate::cleaner::clean::{delete_tree, recycle_entry, FailureSink};
+use crate::cleaner::platform::{
+  env_path, is_critical_or_ancestor, is_reparse_point, is_within, modified_millis, now_millis,
+  path_is_same_or_ancestor, normalize_for_compare,
+};
+use crate::cleaner::rules::{all_rules, expand_rule_paths};
+use crate::cleaner::scan::measure_paths;
+use crate::cleaner::types::{
+  AiCandidate, CleanResult, CleanedItemResult, CleanMethod,
+};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
+const CACHE_MIN_AGE_DAYS: u64 = 30;
+const LARGE_FILE_MIN_BYTES: u64 = 50 * 1024 * 1024;
+const LARGE_FILE_MIN_AGE_DAYS: u64 = 14;
+const CACHE_CANDIDATE_LIMIT: usize = 20;
+const FILE_CANDIDATE_LIMIT: usize = 12;
+const TOTAL_CANDIDATE_LIMIT: usize = 32;
+
+#[derive(Default)]
+pub struct CandidateStore(pub Mutex<Vec<AiCandidate>>);
+
+impl CandidateStore {
+  pub fn replace(&self, candidates: Vec<AiCandidate>) {
+    let mut guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = candidates;
+  }
+
+  pub fn find(&self, ids: &[String]) -> Vec<AiCandidate> {
+    let guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    ids
+      .iter()
+      .filter_map(|id| guard.iter().find(|candidate| &candidate.id == id).cloned())
+      .collect()
+  }
+
+  pub fn remove(&self, ids: &[String]) {
+    let mut guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.retain(|candidate| !ids.contains(&candidate.id));
+  }
+}
+
+fn stable_id(path: &Path) -> String {
+  let normalized = normalize_for_compare(path);
+  let mut hash = 0xcbf2_9ce4_8422_2325u64;
+
+  for byte in normalized.as_bytes() {
+    hash ^= u64::from(*byte);
+    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+  }
+
+  format!("cand-{hash:016x}")
+}
+
+fn age_days(modified_at: u64, now: u64) -> u64 {
+  now.saturating_sub(modified_at) / 86_400_000
+}
+
+fn looks_like_cache_name(name: &str) -> bool {
+  let lower = name.to_lowercase();
+
+  lower.contains("cache")
+    || lower.contains("temp")
+    || lower.contains("log")
+    || lower.contains("crash")
+    || lower.contains("dump")
+    || lower.contains("backup")
+    || lower == "old"
+    || lower.ends_with("-old")
+    || lower.ends_with("_old")
+}
+
+fn builtin_cache_roots() -> Vec<String> {
+  let mut roots = Vec::new();
+
+  for rule in all_rules() {
+    if !rule.cleanable || rule.method == CleanMethod::RecycleBin {
+      continue;
+    }
+
+    for path in expand_rule_paths(rule) {
+      roots.push(normalize_for_compare(&path));
+    }
+  }
+
+  roots
+}
+
+fn is_under_any(path: &Path, roots: &[String]) -> bool {
+  let normalized = normalize_for_compare(path);
+  roots
+    .iter()
+    .any(|root| path_is_same_or_ancestor(root, &normalized))
+}
+
+fn skip_cache_traversal(base: &Path, path: &Path) -> bool {
+  let relative = match path.strip_prefix(base) {
+    Ok(relative) => relative.to_string_lossy().replace('/', "\\").to_lowercase(),
+    Err(_) => return true,
+  };
+
+  matches!(
+    relative.as_str(),
+    "programs"
+      | "packages"
+      | "connecteddevicesplatform"
+      | "microsoft\\windows"
+      | "microsoft\\edge"
+      | "google\\chrome"
+      | "mozilla\\firefox"
+      | "temp"
+      | "d3dscache"
+      | "crashdumps"
+      | "nvidia"
+      | "pnpm"
+      | "npm-cache"
+      | "pip"
+      | "yarn"
+      | "code"
+      | "drivetidy"
+  )
+}
+
+struct CandidateCollector {
+  candidates: Vec<AiCandidate>,
+  seen: HashSet<String>,
+  builtin_roots: Vec<String>,
+  now: u64,
+}
+
+impl CandidateCollector {
+  fn new() -> Self {
+    Self {
+      candidates: Vec::new(),
+      seen: HashSet::new(),
+      builtin_roots: builtin_cache_roots(),
+      now: now_millis(),
+    }
+  }
+
+  fn push(
+    &mut self,
+    path: &Path,
+    name: String,
+    kind: &str,
+    source: &str,
+    bytes: u64,
+    file_count: u64,
+    modified_at: u64,
+    extension: Option<String>,
+  ) {
+    let normalized = normalize_for_compare(path);
+    if !self.seen.insert(normalized) {
+      return;
+    }
+
+    let display = path
+      .to_string_lossy()
+      .strip_prefix(r"\\?\")
+      .map(str::to_string)
+      .unwrap_or_else(|| path.to_string_lossy().to_string());
+
+    self.candidates.push(AiCandidate {
+      id: stable_id(path),
+      name,
+      path: display,
+      kind: kind.into(),
+      source: source.into(),
+      size_bytes: bytes,
+      file_count,
+      modified_at,
+      age_days: age_days(modified_at, self.now),
+      extension,
+    });
+  }
+}
+
+fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector) {
+  let mut stack: Vec<(PathBuf, usize)> = vec![(base.to_path_buf(), 0)];
+
+  while let Some((directory, depth)) = stack.pop() {
+    if depth >= 4 {
+      continue;
+    }
+
+    let Ok(entries) = fs::read_dir(&directory) else {
+      continue;
+    };
+
+    for entry in entries.flatten() {
+      let path = entry.path();
+      let Ok(metadata) = fs::symlink_metadata(&path) else {
+        continue;
+      };
+
+      if !metadata.is_dir() || is_reparse_point(&path) {
+        continue;
+      }
+
+      if is_under_any(&path, &collector.builtin_roots) {
+        continue;
+      }
+
+      if skip_cache_traversal(base, &path) {
+        continue;
+      }
+
+      let next_depth = depth + 1;
+      let name_lower = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+
+      if looks_like_cache_name(&name_lower) {
+        let measured = measure_paths(&path, true);
+        let age = age_days(measured.newest_modified_at, collector.now);
+
+        if measured.bytes >= CACHE_MIN_BYTES && age >= CACHE_MIN_AGE_DAYS {
+          let relative = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', " / ");
+          collector.push(
+            &path,
+            relative,
+            "folder",
+            "疑似应用缓存/日志",
+            measured.bytes,
+            measured.file_count,
+            measured.newest_modified_at,
+            None,
+          );
+        }
+
+        // 缓存目录本身已经足够作为一个候选项，不再向内递归，避免重复计数。
+        continue;
+      }
+
+      if next_depth < 4 {
+        stack.push((path, next_depth));
+      }
+    }
+  }
+}
+
+fn large_file_source(extension: &str) -> Option<&'static str> {
+  match extension {
+    "exe" | "msi" => Some("安装包"),
+    "zip" | "rar" | "7z" | "tar" | "gz" => Some("压缩包"),
+    "iso" | "img" | "wim" | "esd" => Some("光盘/系统映像"),
+    "vhd" | "vhdx" | "vmdk" => Some("虚拟磁盘"),
+    "dmp" => Some("转储文件"),
+    "log" => Some("日志文件"),
+    "bak" | "old" | "tmp" => Some("备份/临时文件"),
+    "cab" => Some("更新/驱动包"),
+    _ => None,
+  }
+}
+
+fn collect_large_file_candidates(root: &Path, collector: &mut CandidateCollector) {
+  if !root.is_dir() {
+    return;
+  }
+
+  let mut stack = vec![root.to_path_buf()];
+
+  while let Some(directory) = stack.pop() {
+    let Ok(entries) = fs::read_dir(&directory) else {
+      continue;
+    };
+
+    for entry in entries.flatten() {
+      let path = entry.path();
+      let Ok(metadata) = fs::symlink_metadata(&path) else {
+        continue;
+      };
+
+      if is_reparse_point(&path) {
+        continue;
+      }
+
+      if metadata.is_dir() {
+        stack.push(path);
+        continue;
+      }
+
+      if !metadata.is_file() || metadata.len() < LARGE_FILE_MIN_BYTES {
+        continue;
+      }
+
+      let Some(extension) = path
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+      else {
+        continue;
+      };
+
+      let Some(source) = large_file_source(&extension) else {
+        continue;
+      };
+
+      let modified = modified_millis(&metadata);
+      if age_days(modified, collector.now) < LARGE_FILE_MIN_AGE_DAYS {
+        continue;
+      }
+
+      let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+
+      collector.push(
+        &path,
+        name,
+        "file",
+        source,
+        metadata.len(),
+        1,
+        modified,
+        Some(extension),
+      );
+    }
+  }
+}
+
+fn finish_candidates(
+  cache: Vec<AiCandidate>,
+  files: Vec<AiCandidate>,
+) -> Vec<AiCandidate> {
+  let mut cache = cache;
+  cache.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  cache.truncate(CACHE_CANDIDATE_LIMIT);
+
+  let mut files = files;
+  files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  files.truncate(FILE_CANDIDATE_LIMIT);
+
+  let mut combined = cache;
+  combined.extend(files);
+  combined.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  combined.truncate(TOTAL_CANDIDATE_LIMIT);
+  combined
+}
+
+/// 从 AppData 中寻找长期未变化的大缓存/日志，以及 Downloads/Desktop 中
+/// 较大的旧安装包、压缩包和镜像。只读取元数据，不读取文件内容。
+pub fn scan_candidates_sync() -> Vec<AiCandidate> {
+  let mut all = CandidateCollector::new();
+
+  for variable in ["LOCALAPPDATA", "APPDATA"] {
+    if let Some(base) = env_path(variable) {
+      collect_cache_candidates(&base, &mut all);
+    }
+  }
+
+  let mut file_collector = CandidateCollector::new();
+
+  if let Some(profile) = env_path("USERPROFILE") {
+    for child in ["Downloads", "Desktop"] {
+      collect_large_file_candidates(&profile.join(child), &mut file_collector);
+    }
+  }
+
+  let cache_candidates = all.candidates;
+  let file_candidates = file_collector.candidates;
+  finish_candidates(cache_candidates, file_candidates)
+}
+
+pub fn candidate_ids(store: &CandidateStore, ids: &[String]) -> Result<Vec<AiCandidate>, String> {
+  if ids.is_empty() {
+    return Err("请先选择至少一个候选项。".into());
+  }
+
+  let mut seen = HashSet::new();
+  let mut result = Vec::new();
+
+  for id in ids {
+    if !seen.insert(id.clone()) {
+      continue;
+    }
+
+    let mut matches = store.find(std::slice::from_ref(id));
+    let Some(candidate) = matches.pop() else {
+      return Err("候选项已过期，请重新扫描后再试。".into());
+    };
+    result.push(candidate);
+  }
+
+  Ok(result)
+}
+
+fn ensure_safe_candidate(path: &Path) -> Result<(), String> {
+  let profile = env_path("USERPROFILE").ok_or_else(|| "无法定位当前用户目录。".to_string())?;
+
+  if !is_within(path, &profile) {
+    return Err(format!(
+      "{} 不在当前用户目录内，已拒绝清理。",
+      path.display()
+    ));
+  }
+
+  if is_critical_or_ancestor(path) {
+    return Err(format!(
+      "{} 是受保护的系统或用户路径，已拒绝清理。",
+      path.display()
+    ));
+  }
+
+  if let Some(local) = env_path("LOCALAPPDATA") {
+    let app_data = local.join("DriveTidy");
+    let normalized = normalize_for_compare(path);
+    let app_data = normalize_for_compare(&app_data);
+    if path_is_same_or_ancestor(&app_data, &normalized) {
+      return Err("不能清理 DriveTidy 自己的数据目录。".into());
+    }
+  }
+
+  if is_reparse_point(path) {
+    return Err(format!("{} 是符号链接或目录联接，已跳过。", path.display()));
+  }
+
+  Ok(())
+}
+
+pub fn clean_candidates(
+  store: &CandidateStore,
+  ids: &[String],
+  permanent: bool,
+) -> Result<CleanResult, String> {
+  let candidates = candidate_ids(store, ids)?;
+  let mut items = Vec::with_capacity(candidates.len());
+  let mut messages = Vec::new();
+  let mut total_bytes = 0u64;
+  let mut total_files = 0u64;
+  let mut total_failures = 0u64;
+
+  for candidate in candidates {
+    let path = Path::new(&candidate.path);
+    let mut failures = FailureSink {
+      count: 0,
+      messages: Vec::new(),
+    };
+    let mut item_bytes = 0u64;
+    let mut item_files = 0u64;
+
+    if let Err(error) = ensure_safe_candidate(path) {
+      failures.record(error);
+    } else if !path.exists() {
+      failures.record(format!("{} 已不存在，跳过。", candidate.path));
+    } else if permanent {
+      let (bytes, files) = delete_tree(path, true, &mut failures);
+      item_bytes = bytes;
+      item_files = files;
+    } else {
+      let (bytes, files) = recycle_entry(path, &mut failures);
+      item_bytes = bytes;
+      item_files = files;
+    }
+
+    total_bytes = total_bytes.saturating_add(item_bytes);
+    total_files = total_files.saturating_add(item_files);
+    total_failures = total_failures.saturating_add(failures.count);
+    messages.extend(failures.messages);
+    items.push(CleanedItemResult {
+      id: candidate.id.clone(),
+      title: candidate.name.clone(),
+      bytes: item_bytes,
+      file_count: item_files,
+      failed_count: failures.count,
+      mode: if permanent { "permanent" } else { "recycle" }.into(),
+    });
+  }
+
+  store.remove(ids);
+
+  Ok(CleanResult {
+    bytes: total_bytes,
+    file_count: total_files,
+    failed_count: total_failures,
+    messages: messages.into_iter().take(40).collect(),
+    items,
+    history_id: 0,
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::cleaner::platform::test_temp_path;
+
+  #[test]
+  fn cache_name_detection_is_conservative_but_helpful() {
+    assert!(looks_like_cache_name("Cache"));
+    assert!(looks_like_cache_name("Code Cache"));
+    assert!(looks_like_cache_name("crashpad"));
+    assert!(looks_like_cache_name("logs"));
+    assert!(!looks_like_cache_name("Chrome"));
+    assert!(!looks_like_cache_name("settings"));
+  }
+
+  #[test]
+  fn stable_id_is_deterministic() {
+    let path = Path::new(r"C:\Users\Example\AppData\Local\SomeApp\Cache");
+    assert_eq!(stable_id(path), stable_id(path));
+    assert!(stable_id(path).starts_with("cand-"));
+  }
+
+  #[test]
+  fn candidate_inside_user_profile_is_allowed() {
+    if env_path("USERPROFILE").is_none() {
+      return;
+    }
+
+    let file = test_temp_path("candidate").with_extension("tmp");
+    fs::write(&file, b"test").unwrap();
+    assert!(ensure_safe_candidate(&file).is_ok());
+    fs::remove_file(file).unwrap();
+  }
+
+  #[test]
+  fn system_paths_are_rejected_for_candidates() {
+    assert!(ensure_safe_candidate(Path::new(r"C:\Windows\System32")).is_err());
+    assert!(ensure_safe_candidate(Path::new(r"C:\Program Files")).is_err());
+  }
+
+  #[test]
+  fn permanent_candidate_cleanup_removes_file_and_reports_bytes() {
+    if env_path("USERPROFILE").is_none() {
+      return;
+    }
+
+    let file = test_temp_path("candidate-clean").with_extension("tmp");
+    fs::write(&file, vec![7u8; 1234]).unwrap();
+    let store = CandidateStore::default();
+    store.replace(vec![AiCandidate {
+      id: "cand-test".into(),
+      name: "test.tmp".into(),
+      path: file.to_string_lossy().to_string(),
+      kind: "file".into(),
+      source: "测试".into(),
+      size_bytes: 1234,
+      file_count: 1,
+      modified_at: now_millis(),
+      age_days: 0,
+      extension: Some("tmp".into()),
+    }]);
+
+    let result = clean_candidates(&store, &["cand-test".to_string()], true).unwrap();
+
+    assert!(!file.exists());
+    assert_eq!(result.bytes, 1234);
+    assert_eq!(result.file_count, 1);
+    assert_eq!(result.failed_count, 0);
+    assert!(store.find(&["cand-test".to_string()]).is_empty());
+  }
+}

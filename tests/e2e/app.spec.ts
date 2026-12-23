@@ -1,0 +1,162 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function waitForScan(page: Page) {
+  await expect(page.locator('.app-root')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
+  await expect(page.locator('.app-root')).toHaveAttribute('data-scanning', 'false', {
+    timeout: 20_000,
+  });
+  await expect(page.getByTestId('scan-button')).toBeEnabled({ timeout: 20_000 });
+}
+
+test.describe('导航、主题与布局', () => {
+  test('概览可以扫描、切换主题并导航到各页面', async ({ page }) => {
+    await page.goto('/');
+    await waitForScan(page);
+
+    await expect(page.getByRole('heading', { name: /把空间还给系统/ })).toBeVisible();
+    await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('9.28 GB');
+    await expect(page.getByTestId('demo-banner')).toBeVisible();
+
+    await page.getByTestId('theme-toggle').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.classList.contains('app-theme-light')),
+      )
+      .toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('drivetidy-theme')))
+      .toBe('light');
+
+    await page.reload();
+    await waitForScan(page);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.classList.contains('app-theme-light')),
+      )
+      .toBe(true);
+
+    await page.getByTestId('nav-/cleanup').click();
+    await expect(page).toHaveURL(/\/cleanup$/);
+    await expect(page.getByRole('heading', { name: /清理建议/ })).toBeVisible();
+
+    await page.getByTestId('nav-/ai-review').click();
+    await expect(page).toHaveURL(/\/ai-review$/);
+    await expect(page.getByRole('heading', { name: /拿不准的/ })).toBeVisible();
+
+    await page.getByTestId('nav-/history').click();
+    await expect(page).toHaveURL(/\/history$/);
+    await expect(page.getByTestId('history-list')).toBeVisible();
+
+    await page.getByTestId('nav-/settings').click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByTestId('llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
+
+    await page.getByTestId('about-button').click();
+    await expect(page).toHaveURL(/\/settings$/);
+  });
+
+  test('默认窗口宽度和收起侧栏时都没有横向溢出', async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 780 });
+    await page.goto('/');
+    await waitForScan(page);
+
+    const wideOverflow = await page.evaluate(() => {
+      const content = document.querySelector('.app-content') as HTMLElement | null;
+      return {
+        document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        content: content ? content.scrollWidth - content.clientWidth : 0,
+      };
+    });
+    expect(wideOverflow.document).toBeLessThanOrEqual(0);
+    expect(wideOverflow.content).toBeLessThanOrEqual(1);
+
+    await page.setViewportSize({ width: 960, height: 760 });
+    await expect(page.locator('.ant-layout-sider-collapsed')).toBeVisible();
+    await expect(page.locator('.app-sidebar-brand-title')).toBeHidden();
+
+    const narrowOverflow = await page.evaluate(() => {
+      const content = document.querySelector('.app-content') as HTMLElement | null;
+      return {
+        document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        content: content ? content.scrollWidth - content.clientWidth : 0,
+      };
+    });
+    expect(narrowOverflow.document).toBeLessThanOrEqual(0);
+    expect(narrowOverflow.content).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe('清理流程', () => {
+  test('默认只勾选安全项，清理前要求确认并写入记录', async ({ page }) => {
+    await page.goto('/cleanup');
+    await waitForScan(page);
+
+    await expect(page.getByTestId('rule-checkbox-user-temp')).toBeChecked();
+    await expect(page.getByTestId('rule-checkbox-chrome-cache')).toBeChecked();
+    await expect(page.getByTestId('rule-checkbox-windows-temp')).toBeDisabled();
+    await expect(page.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
+    await expect(page.getByTestId('rule-row-hibernation-file')).toContainText('仅建议');
+    await expect(page.getByTestId('selection-dock')).toContainText('已选 11 项');
+
+    await page.getByTestId('open-confirm').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByTestId('confirm-ack')).toHaveCount(0);
+    await page.getByTestId('confirm-clean').click();
+
+    await expect(page.getByTestId('clean-result')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('清理完成')).toBeVisible();
+    await expect(page.getByTestId('clean-result')).toContainText('9.28 GB');
+
+    await page.getByTestId('result-done').click();
+    await expect(page.getByTestId('clean-result')).toBeHidden();
+
+    await page.getByTestId('nav-/history').click();
+    await expect(page.getByTestId('history-list')).toContainText('用户临时文件');
+  });
+
+  test('谨慎项必须勾选确认框后才能清理', async ({ page }) => {
+    await page.goto('/cleanup');
+    await waitForScan(page);
+
+    await page.getByTestId('rule-checkbox-npm-cache').click();
+    await page.getByTestId('open-confirm').click();
+    await expect(page.getByTestId('confirm-ack')).toBeVisible();
+    await expect(page.getByTestId('confirm-clean')).toBeDisabled();
+
+    await page.getByTestId('confirm-ack').click();
+    await expect(page.getByTestId('confirm-clean')).toBeEnabled();
+  });
+});
+
+test.describe('AI 研判', () => {
+  test('填写 Key 后可以分析候选并按确认流程清理', async ({ page }) => {
+    await page.goto('/settings');
+    await waitForScan(page);
+    await expect(page.getByTestId('llm-test-button')).toBeDisabled();
+
+    await page.getByTestId('llm-api-key').fill('sk-e2e-demo');
+    await expect(page.getByTestId('llm-test-button')).toBeEnabled();
+    await page.getByTestId('llm-test-button').click();
+    await expect(page.getByText(/连接成功/)).toBeVisible({ timeout: 10_000 });
+
+    await page.getByTestId('nav-/ai-review').click();
+    await expect(page.getByTestId('ai-analyze-button')).toBeEnabled();
+
+    await page.getByTestId('ai-analyze-button').click();
+    await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ai-bulk-select')).toBeVisible();
+
+    await page.getByTestId('ai-bulk-select').click();
+    await page.getByTestId('ai-open-confirm').click();
+    await expect(page.getByTestId('confirm-ack')).toBeVisible();
+    await expect(page.getByTestId('confirm-clean')).toBeDisabled();
+    await page.getByTestId('confirm-ack').click();
+    await page.getByTestId('confirm-clean').click();
+
+    await expect(page.getByTestId('clean-result')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('result-done').click();
+    await expect(page.getByTestId('clean-result')).toBeHidden();
+  });
+});

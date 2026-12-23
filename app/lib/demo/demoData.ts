@@ -1,0 +1,418 @@
+import { CLEANUP_RULES, findRule } from '../rules';
+import type {
+  AiCandidate,
+  AiVerdict,
+  CleanResult,
+  CleanedItemResult,
+  CleanupItem,
+  DriveInfo,
+  HistoryEntry,
+  ScanReport,
+} from '../types';
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+const DAY = 86_400_000;
+
+const DEMO_SIZES: Record<string, { bytes: number; files: number }> = {
+  'user-temp': { bytes: 1.82 * GB, files: 1842 },
+  'windows-temp': { bytes: 560 * MB, files: 412 },
+  'chrome-cache': { bytes: 2.31 * GB, files: 9120 },
+  'edge-cache': { bytes: 1.45 * GB, files: 6021 },
+  'firefox-cache': { bytes: 320 * MB, files: 2180 },
+  'inet-cache': { bytes: 486 * MB, files: 3982 },
+  'directx-cache': { bytes: 210 * MB, files: 44 },
+  'nvidia-cache': { bytes: 740 * MB, files: 128 },
+  'crash-dumps': { bytes: 1.12 * GB, files: 6 },
+  'wer-user': { bytes: 180 * MB, files: 904 },
+  'delivery-optimization': { bytes: 1.36 * GB, files: 320 },
+  prefetch: { bytes: 38 * MB, files: 126 },
+  'thumbnail-cache': { bytes: 86 * MB, files: 4 },
+  'vscode-cache': { bytes: 620 * MB, files: 4201 },
+  'windows-update-cache': { bytes: 3.64 * GB, files: 92 },
+  minidump: { bytes: 420 * MB, files: 3 },
+  'recycle-bin': { bytes: 2.8 * GB, files: 248 },
+  'npm-cache': { bytes: 1.25 * GB, files: 8420 },
+  'pnpm-store': { bytes: 2.03 * GB, files: 12831 },
+  'pip-cache': { bytes: 540 * MB, files: 3104 },
+  'yarn-cache': { bytes: 290 * MB, files: 1840 },
+  'windows-old': { bytes: 8.6 * GB, files: 34820 },
+  'hibernation-file': { bytes: 6.38 * GB, files: 1 },
+  'winsxs-components': { bytes: 0, files: 0 },
+  'system-restore': { bytes: 0, files: 0 },
+};
+
+const DEMO_PATHS: Record<string, string> = {
+  'user-temp': 'C:\\Users\\Demo\\AppData\\Local\\Temp',
+  'windows-temp': 'C:\\Windows\\Temp',
+  'chrome-cache': 'C:\\Users\\Demo\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache',
+  'edge-cache': 'C:\\Users\\Demo\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache',
+  'firefox-cache': 'C:\\Users\\Demo\\AppData\\Local\\Mozilla\\Firefox\\Profiles\\Default\\cache2',
+  'inet-cache': 'C:\\Users\\Demo\\AppData\\Local\\Microsoft\\Windows\\INetCache',
+  'directx-cache': 'C:\\Users\\Demo\\AppData\\Local\\D3DSCache',
+  'nvidia-cache': 'C:\\Users\\Demo\\AppData\\Local\\NVIDIA\\DXCache',
+  'crash-dumps': 'C:\\Users\\Demo\\AppData\\Local\\CrashDumps',
+  'wer-user': 'C:\\Users\\Demo\\AppData\\Local\\Microsoft\\Windows\\WER\\ReportArchive',
+  'delivery-optimization':
+    'C:\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache',
+  prefetch: 'C:\\Windows\\Prefetch',
+  'thumbnail-cache': 'C:\\Users\\Demo\\AppData\\Local\\Microsoft\\Windows\\Explorer\\thumbcache_Default.db',
+  'vscode-cache': 'C:\\Users\\Demo\\AppData\\Roaming\\Code\\Cache',
+  'windows-update-cache': 'C:\\Windows\\SoftwareDistribution\\Download',
+  minidump: 'C:\\Windows\\Minidump',
+  'recycle-bin': 'C:\\$Recycle.Bin',
+  'npm-cache': 'C:\\Users\\Demo\\AppData\\Local\\npm-cache',
+  'pnpm-store': 'C:\\Users\\Demo\\AppData\\Local\\pnpm\\store',
+  'pip-cache': 'C:\\Users\\Demo\\AppData\\Local\\pip\\Cache',
+  'yarn-cache': 'C:\\Users\\Demo\\AppData\\Local\\Yarn\\Cache',
+  'windows-old': 'C:\\Windows.old',
+  'hibernation-file': 'C:\\hiberfil.sys',
+};
+
+export const DEMO_DRIVE: DriveInfo = {
+  drive: 'C:',
+  totalBytes: 476.94 * GB,
+  freeBytes: 42.81 * GB,
+  usedBytes: 434.13 * GB,
+  usedPercent: 91,
+  isAdmin: false,
+};
+
+export const DEMO_APP_INFO = {
+  name: 'DriveTidy',
+  version: '0.1.0',
+  description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
+  repository: 'https://github.com/EagleClark/system-drive-cleaner',
+  isAdmin: false,
+};
+
+const INITIAL_CANDIDATES: AiCandidate[] = [
+  {
+    id: 'demo-cand-1',
+    name: 'Windows11_23H2_Chinese_x64.iso',
+    path: 'C:\\Users\\Demo\\Downloads\\Windows11_23H2_Chinese_x64.iso',
+    kind: 'file',
+    source: '光盘/系统映像',
+    sizeBytes: 5.24 * GB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 302 * DAY,
+    ageDays: 302,
+    extension: 'iso',
+  },
+  {
+    id: 'demo-cand-2',
+    name: 'PhotoStudio_2023_Installer.exe',
+    path: 'C:\\Users\\Demo\\Downloads\\PhotoStudio_2023_Installer.exe',
+    kind: 'file',
+    source: '安装包',
+    sizeBytes: 1.86 * GB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 418 * DAY,
+    ageDays: 418,
+    extension: 'exe',
+  },
+  {
+    id: 'demo-cand-3',
+    name: 'discord / Cache',
+    path: 'C:\\Users\\Demo\\AppData\\Roaming\\discord\\Cache',
+    kind: 'folder',
+    source: '疑似应用缓存/日志',
+    sizeBytes: 612 * MB,
+    fileCount: 7821,
+    modifiedAt: Date.now() - 45 * DAY,
+    ageDays: 45,
+    extension: null,
+  },
+  {
+    id: 'demo-cand-4',
+    name: 'project-backup-2024.zip',
+    path: 'C:\\Users\\Demo\\Downloads\\project-backup-2024.zip',
+    kind: 'file',
+    source: '压缩包',
+    sizeBytes: 864 * MB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 286 * DAY,
+    ageDays: 286,
+    extension: 'zip',
+  },
+  {
+    id: 'demo-cand-5',
+    name: 'Slack / Cache',
+    path: 'C:\\Users\\Demo\\AppData\\Roaming\\Slack\\Cache',
+    kind: 'folder',
+    source: '疑似应用缓存/日志',
+    sizeBytes: 384 * MB,
+    fileCount: 4210,
+    modifiedAt: Date.now() - 68 * DAY,
+    ageDays: 68,
+    extension: null,
+  },
+  {
+    id: 'demo-cand-6',
+    name: 'SomeApp / Logs',
+    path: 'C:\\Users\\Demo\\AppData\\Local\\SomeApp\\Logs',
+    kind: 'folder',
+    source: '疑似应用缓存/日志',
+    sizeBytes: 96 * MB,
+    fileCount: 62,
+    modifiedAt: Date.now() - 194 * DAY,
+    ageDays: 194,
+    extension: null,
+  },
+  {
+    id: 'demo-cand-7',
+    name: 'old-driver-package.cab',
+    path: 'C:\\Users\\Demo\\Downloads\\old-driver-package.cab',
+    kind: 'file',
+    source: '更新/驱动包',
+    sizeBytes: 218 * MB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 207 * DAY,
+    ageDays: 207,
+    extension: 'cab',
+  },
+];
+
+const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
+  'demo-cand-1': {
+    verdict: 'delete',
+    confidence: 0.78,
+    reason: '旧系统安装镜像，若不再重装系统可删除并重新下载。',
+    risk: 'medium',
+  },
+  'demo-cand-2': {
+    verdict: 'delete',
+    confidence: 0.83,
+    reason: '长期未使用的旧版安装包，需要时可重新获取。',
+    risk: 'medium',
+  },
+  'demo-cand-3': {
+    verdict: 'delete',
+    confidence: 0.87,
+    reason: '应用缓存目录，可由 Discord 自动重建，不影响聊天记录。',
+    risk: 'low',
+  },
+  'demo-cand-4': {
+    verdict: 'review',
+    confidence: 0.56,
+    reason: '名称像项目备份，无法确认内容，建议先打开确认。',
+    risk: 'high',
+  },
+  'demo-cand-5': {
+    verdict: 'delete',
+    confidence: 0.85,
+    reason: '应用缓存目录，清理后首次打开会重新下载资源。',
+    risk: 'low',
+  },
+  'demo-cand-6': {
+    verdict: 'delete',
+    confidence: 0.81,
+    reason: '长期未更新的应用日志，诊断价值较低。',
+    risk: 'low',
+  },
+  'demo-cand-7': {
+    verdict: 'review',
+    confidence: 0.62,
+    reason: '驱动包可能用于离线重装，建议确认当前驱动稳定后再删。',
+    risk: 'medium',
+  },
+};
+
+interface DemoState {
+  cleanedRules: Set<string>;
+  removedCandidates: Set<string>;
+  history: HistoryEntry[];
+}
+
+function initialDemoHistory(): HistoryEntry[] {
+  return [
+    {
+      id: 2,
+      timestamp: Date.now() - 2 * DAY,
+      source: 'rules',
+      mode: 'permanent',
+      bytes: 2.36 * GB,
+      itemCount: 5,
+      failedCount: 0,
+      titles: ['用户临时文件', 'Google Chrome 缓存', 'DirectX 着色器缓存', '应用崩溃转储', '缩略图缓存'],
+    },
+    {
+      id: 1,
+      timestamp: Date.now() - 9 * DAY,
+      source: 'rules',
+      mode: 'recycle',
+      bytes: 894 * MB,
+      itemCount: 2,
+      failedCount: 2,
+      titles: ['Visual Studio Code 缓存', 'Windows 更新下载缓存'],
+    },
+  ];
+}
+
+const state: DemoState = {
+  cleanedRules: new Set(),
+  removedCandidates: new Set(),
+  history: initialDemoHistory(),
+};
+
+export function demoRuleItems(): CleanupItem[] {
+  const now = Date.now();
+
+  return CLEANUP_RULES.map((rule) => {
+    const size = DEMO_SIZES[rule.id] ?? { bytes: 0, files: 0 };
+    const cleaned = state.cleanedRules.has(rule.id);
+    const demoPath = DEMO_PATHS[rule.id];
+    const hasPath = Boolean(demoPath) && rule.paths.length > 0;
+    const exists = hasPath && !cleaned;
+
+    return {
+      ruleId: rule.id,
+      title: rule.title,
+      description: rule.description,
+      advice: rule.advice,
+      risk: rule.risk,
+      requiresAdmin: rule.requiresAdmin,
+      cleanable: rule.cleanable,
+      method: rule.method,
+      tags: rule.tags,
+      paths: exists ? [demoPath] : [],
+      pathCount: exists ? 1 : 0,
+      bytes: exists ? size.bytes : 0,
+      fileCount: exists ? size.files : 0,
+      exists,
+      newestModifiedAt: exists ? now - 31 * DAY : 0,
+    };
+  });
+}
+
+export function demoScanReport(): ScanReport {
+  const items = demoRuleItems();
+  return {
+    items,
+    totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    totalFiles: items.reduce((sum, item) => sum + item.fileCount, 0),
+    scannedAt: Date.now(),
+    isAdmin: DEMO_DRIVE.isAdmin,
+    warnings: ['浏览器演示模式：以下内容为示例数据，不会读取或修改本机文件。'],
+  };
+}
+
+export function demoCandidates(): AiCandidate[] {
+  return INITIAL_CANDIDATES.filter((candidate) => !state.removedCandidates.has(candidate.id));
+}
+
+export function demoVerdicts(candidateIds: string[]): AiVerdict[] {
+  const candidates = demoCandidates();
+
+  return candidateIds
+    .filter((id) => candidates.some((candidate) => candidate.id === id))
+    .map((id) => {
+      const verdict = DEMO_VERDICTS[id] ?? {
+        verdict: 'review' as const,
+        confidence: 0.5,
+        reason: '演示模式没有对应结果，请在实际桌面端配置模型后重试。',
+        risk: 'medium' as const,
+      };
+      return { id, ...verdict };
+    });
+}
+
+function appendDemoHistory(
+  source: 'rules' | 'ai',
+  result: Omit<CleanResult, 'historyId'>,
+): number {
+  const now = Date.now();
+  const modes = Array.from(new Set(result.items.map((item) => item.mode)));
+  const mode = modes.length === 1 ? modes[0] : 'mixed';
+
+  state.history.unshift({
+    id: now,
+    timestamp: now,
+    source,
+    mode,
+    bytes: result.bytes,
+    itemCount: result.items.length,
+    failedCount: result.failedCount,
+    titles: result.items.map((item) => item.title),
+  });
+  state.history = state.history.slice(0, 100);
+  return now;
+}
+
+export function demoCleanRules(ruleIds: string[], permanent: boolean): CleanResult {
+  const items: CleanedItemResult[] = [];
+
+  for (const id of ruleIds) {
+    const rule = findRule(id);
+    const current = demoRuleItems().find((item) => item.ruleId === id);
+
+    if (!rule || !current || !rule.cleanable || !current.exists) {
+      continue;
+    }
+
+    state.cleanedRules.add(id);
+    items.push({
+      id,
+      title: rule.title,
+      bytes: current.bytes,
+      fileCount: current.fileCount,
+      failedCount: 0,
+      mode: rule.method === 'recycle_bin' ? 'empty_recycle_bin' : permanent ? 'permanent' : 'recycle',
+    });
+  }
+
+  const result = {
+    bytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    fileCount: items.reduce((sum, item) => sum + item.fileCount, 0),
+    failedCount: 0,
+    messages: items.length === 0 ? ['当前没有可清理的项目。'] : [],
+    items,
+  };
+
+  return { ...result, historyId: appendDemoHistory('rules', result) };
+}
+
+export function demoCleanCandidates(candidateIds: string[], permanent: boolean): CleanResult {
+  const candidates = demoCandidates();
+  const items: CleanedItemResult[] = [];
+
+  for (const candidate of candidates) {
+    if (!candidateIds.includes(candidate.id)) {
+      continue;
+    }
+
+    state.removedCandidates.add(candidate.id);
+    items.push({
+      id: candidate.id,
+      title: candidate.name,
+      bytes: candidate.sizeBytes,
+      fileCount: candidate.fileCount,
+      failedCount: 0,
+      mode: permanent ? 'permanent' : 'recycle',
+    });
+  }
+
+  const result = {
+    bytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    fileCount: items.reduce((sum, item) => sum + item.fileCount, 0),
+    failedCount: 0,
+    messages: items.length === 0 ? ['当前没有可清理的项目。'] : [],
+    items,
+  };
+
+  return { ...result, historyId: appendDemoHistory('ai', result) };
+}
+
+export function demoHistory(): HistoryEntry[] {
+  return [...state.history];
+}
+
+export function demoClearHistory() {
+  state.history = [];
+}
+
+export function resetDemoState() {
+  state.cleanedRules.clear();
+  state.removedCandidates.clear();
+  state.history = initialDemoHistory();
+}
