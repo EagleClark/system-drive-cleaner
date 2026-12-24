@@ -8,13 +8,19 @@ use std::time::Duration;
 const CANDIDATES_PER_REQUEST: usize = 8;
 const MAX_OUTPUT_TOKENS: u32 = 4096;
 const PROTOCOL_OPENAI: &str = "openai";
+const PROTOCOL_OPENAI_RESPONSES: &str = "openai-responses";
+const PROTOCOL_ANTHROPIC: &str = "anthropic";
+const PROTOCOL_GEMINI: &str = "gemini";
 const PROTOCOL_OLLAMA: &str = "ollama";
 
 const SYSTEM_PROMPT: &str = include_str!("../../../shared/llm-system-prompt.txt");
 
 fn protocol_name(config: &LlmConfig) -> Result<&'static str, String> {
   match config.protocol.trim().to_lowercase().as_str() {
-    "" | "openai" | "openai-compatible" => Ok(PROTOCOL_OPENAI),
+    "" | "openai" | "openai-compatible" | "openai-chat" => Ok(PROTOCOL_OPENAI),
+    "openai-responses" | "openai-responses-api" | "responses" => Ok(PROTOCOL_OPENAI_RESPONSES),
+    "anthropic" | "anthropic-messages" | "claude" => Ok(PROTOCOL_ANTHROPIC),
+    "gemini" | "gemini-api" | "google-gemini" => Ok(PROTOCOL_GEMINI),
     "ollama" => Ok(PROTOCOL_OLLAMA),
     other => Err(format!("不支持的接口协议：{other}")),
   }
@@ -23,6 +29,13 @@ fn protocol_name(config: &LlmConfig) -> Result<&'static str, String> {
 fn chat_url(config: &LlmConfig) -> Result<String, String> {
   match protocol_name(config)? {
     PROTOCOL_OLLAMA => Ok(format!("{}/api/chat", ollama_base(&config.endpoint)?)),
+    PROTOCOL_OPENAI_RESPONSES => Ok(format!("{}/responses", api_base(&config.endpoint)?)),
+    PROTOCOL_ANTHROPIC => Ok(format!("{}/v1/messages", anthropic_base(&config.endpoint)?)),
+    PROTOCOL_GEMINI => Ok(format!(
+      "{}/models/{}:generateContent",
+      gemini_base(&config.endpoint)?,
+      gemini_model(&config.model)?
+    )),
     _ => Ok(format!("{}/chat/completions", api_base(&config.endpoint)?)),
   }
 }
@@ -30,6 +43,8 @@ fn chat_url(config: &LlmConfig) -> Result<String, String> {
 fn models_url(config: &LlmConfig) -> Result<String, String> {
   match protocol_name(config)? {
     PROTOCOL_OLLAMA => Ok(format!("{}/api/tags", ollama_base(&config.endpoint)?)),
+    PROTOCOL_ANTHROPIC => Ok(format!("{}/v1/models", anthropic_base(&config.endpoint)?)),
+    PROTOCOL_GEMINI => Ok(format!("{}/models", gemini_base(&config.endpoint)?)),
     _ => Ok(format!("{}/models", api_base(&config.endpoint)?)),
   }
 }
@@ -45,7 +60,14 @@ fn api_base(endpoint: &str) -> Result<String, String> {
     return Err("LLM 接口地址必须以 https:// 或 http:// 开头。".into());
   }
 
-  for suffix in ["/chat/completions", "/models", "/api/chat", "/api/tags"] {
+  for suffix in [
+    "/chat/completions",
+    "/responses",
+    "/messages",
+    "/models",
+    "/api/chat",
+    "/api/tags",
+  ] {
     if let Some(base) = endpoint.strip_suffix(suffix) {
       endpoint = base.trim_end_matches('/');
       break;
@@ -64,6 +86,35 @@ fn ollama_base(endpoint: &str) -> Result<String, String> {
     }
   }
   Ok(base)
+}
+
+fn anthropic_base(endpoint: &str) -> Result<String, String> {
+  let base = api_base(endpoint)?;
+  Ok(
+    base
+      .strip_suffix("/v1")
+      .unwrap_or(&base)
+      .trim_end_matches('/')
+      .to_string(),
+  )
+}
+
+fn gemini_base(endpoint: &str) -> Result<String, String> {
+  let base = api_base(endpoint)?;
+  if base.ends_with("/v1beta") || base.ends_with("/v1") {
+    Ok(base)
+  } else {
+    Ok(format!("{base}/v1beta"))
+  }
+}
+
+fn gemini_model(model: &str) -> Result<&str, String> {
+  let model = model.trim().trim_start_matches("models/");
+  if model.is_empty() {
+    Err("请先填写模型名称。".into())
+  } else {
+    Ok(model)
+  }
 }
 
 fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String> {
@@ -89,11 +140,32 @@ fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String>
 fn request_headers(
   request: reqwest::RequestBuilder,
   config: &LlmConfig,
+  protocol: &str,
 ) -> reqwest::RequestBuilder {
-  if config.api_key.trim().is_empty() {
-    request
-  } else {
-    request.bearer_auth(config.api_key.trim())
+  let api_key = config.api_key.trim();
+  match protocol {
+    PROTOCOL_ANTHROPIC => {
+      let request = request.header("anthropic-version", "2023-06-01");
+      if api_key.is_empty() {
+        request
+      } else {
+        request.header("x-api-key", api_key)
+      }
+    }
+    PROTOCOL_GEMINI => {
+      if api_key.is_empty() {
+        request
+      } else {
+        request.header("x-goog-api-key", api_key)
+      }
+    }
+    _ => {
+      if api_key.is_empty() {
+        request
+      } else {
+        request.bearer_auth(api_key)
+      }
+    }
   }
 }
 
@@ -118,20 +190,72 @@ async fn response_error(response: reqwest::Response) -> String {
   }
 }
 
-fn message_content(value: &Value) -> Option<&str> {
-  let content = value
-    .pointer("/choices/0/message/content")
-    .or_else(|| value.pointer("/message/content"))?;
-
-  if let Some(text) = content.as_str() {
-    return Some(text);
+fn text_from_content(value: &Value) -> Option<String> {
+  match value {
+    Value::String(text) => Some(text.clone()),
+    Value::Array(parts) => {
+      let mut text = String::new();
+      let mut found = false;
+      for part in parts {
+        if part.get("thought").and_then(Value::as_bool) == Some(true) {
+          continue;
+        }
+        if let Some(piece) = part.get("text").and_then(Value::as_str) {
+          text.push_str(piece);
+          found = true;
+        }
+      }
+      found.then_some(text)
+    }
+    Value::Object(map) => {
+      if map.get("thought").and_then(Value::as_bool) == Some(true) {
+        return None;
+      }
+      map
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| map.get("content").and_then(text_from_content))
+    }
+    _ => None,
   }
+}
 
-  content.as_array().and_then(|parts| {
-    parts
-      .iter()
-      .find_map(|part| part.get("text").and_then(Value::as_str))
-  })
+fn completion_content(protocol: &str, value: &Value) -> Option<String> {
+  match protocol {
+    PROTOCOL_OPENAI => value
+      .pointer("/choices/0/message/content")
+      .and_then(text_from_content),
+    PROTOCOL_OLLAMA => value
+      .pointer("/message/content")
+      .and_then(text_from_content),
+    PROTOCOL_OPENAI_RESPONSES => value
+      .get("output_text")
+      .and_then(text_from_content)
+      .or_else(|| {
+        let output = value.get("output")?.as_array()?;
+        let mut text = String::new();
+        let mut found = false;
+        for item in output {
+          let item_type = item.get("type").and_then(Value::as_str);
+          if item_type.is_some_and(|kind| kind != "message") {
+            continue;
+          }
+          if let Some(content) = item.get("content") {
+            if let Some(piece) = text_from_content(content) {
+              text.push_str(&piece);
+              found = true;
+            }
+          }
+        }
+        found.then_some(text)
+      }),
+    PROTOCOL_ANTHROPIC => value.get("content").and_then(text_from_content),
+    PROTOCOL_GEMINI => value
+      .pointer("/candidates/0/content/parts")
+      .and_then(text_from_content),
+    _ => None,
+  }
 }
 
 fn sanitize_path(path: &str) -> String {
@@ -422,31 +546,112 @@ async fn request_completion(
   json_output: bool,
 ) -> Result<String, String> {
   let protocol = protocol_name(config)?;
-  let body = if protocol == PROTOCOL_OLLAMA {
-    let mut body = json!({
-      "model": config.model.trim(),
-      "messages": messages,
-      "stream": false,
-      "options": {
-        "temperature": 0.1,
-        "num_predict": max_tokens
+  let system = messages
+    .iter()
+    .filter(|message| message.get("role").and_then(Value::as_str) == Some("system"))
+    .filter_map(|message| message.get("content").and_then(Value::as_str))
+    .collect::<Vec<_>>()
+    .join("\n\n");
+  let dialog: Vec<Value> = messages
+    .iter()
+    .filter(|message| message.get("role").and_then(Value::as_str) != Some("system"))
+    .map(|message| {
+      json!({
+        "role": message.get("role").and_then(Value::as_str).unwrap_or("user"),
+        "content": message.get("content").and_then(Value::as_str).unwrap_or("")
+      })
+    })
+    .collect();
+
+  let body = match protocol {
+    PROTOCOL_OLLAMA => {
+      let mut body = json!({
+        "model": config.model.trim(),
+        "messages": messages,
+        "stream": false,
+        "options": {
+          "temperature": 0.1,
+          "num_predict": max_tokens
+        }
+      });
+      if json_output {
+        body["format"] = Value::String("json".into());
       }
-    });
-    if json_output {
-      body["format"] = Value::String("json".into());
+      body
     }
-    body
-  } else {
-    json!({
+    PROTOCOL_OPENAI => json!({
       "model": config.model.trim(),
       "messages": messages,
       "temperature": 0.1,
       "stream": false,
       "max_tokens": max_tokens
-    })
+    }),
+    PROTOCOL_OPENAI_RESPONSES => {
+      let mut body = json!({
+        "model": config.model.trim(),
+        "input": dialog,
+        "max_output_tokens": max_tokens
+      });
+      if !system.is_empty() {
+        body["instructions"] = Value::String(system);
+      }
+      body
+    }
+    PROTOCOL_ANTHROPIC => {
+      let mut body = json!({
+        "model": config.model.trim(),
+        "max_tokens": max_tokens,
+        "messages": dialog
+      });
+      if !system.is_empty() {
+        body["system"] = Value::String(system);
+      }
+      body
+    }
+    PROTOCOL_GEMINI => {
+      let contents: Vec<Value> = dialog
+        .iter()
+        .map(|message| {
+          let role = match message.get("role").and_then(Value::as_str) {
+            Some("assistant") => "model",
+            _ => "user",
+          };
+          json!({
+            "role": role,
+            "parts": [{
+              "text": message.get("content").and_then(Value::as_str).unwrap_or("")
+            }]
+          })
+        })
+        .collect();
+      let mut generation_config = json!({
+        "temperature": 0.1,
+        "maxOutputTokens": max_tokens
+      });
+      if json_output {
+        generation_config["responseMimeType"] = Value::String("application/json".into());
+      }
+      let mut body = json!({
+        "contents": contents,
+        "generationConfig": generation_config
+      });
+      if !system.is_empty() {
+        body["systemInstruction"] = json!({
+          "parts": [{ "text": system }]
+        });
+      }
+      body
+    }
+    _ => json!({
+      "model": config.model.trim(),
+      "messages": messages,
+      "temperature": 0.1,
+      "stream": false,
+      "max_tokens": max_tokens
+    }),
   };
 
-  let response = request_headers(client.post(url).json(&body), config)
+  let response = request_headers(client.post(url).json(&body), config, protocol)
     .send()
     .await
     .map_err(|error| format!("无法连接 LLM 接口：{error}"))?;
@@ -459,10 +664,19 @@ async fn request_completion(
     .json()
     .await
     .map_err(|error| format!("LLM 返回的不是有效 JSON：{error}"))?;
-  let content = message_content(&value)
-    .ok_or_else(|| "LLM 响应中没有 choices[0].message.content。".to_string())?;
+  let content = completion_content(protocol, &value).ok_or_else(|| {
+    match protocol {
+      PROTOCOL_OPENAI => "LLM 响应中没有 choices[0].message.content。",
+      PROTOCOL_OLLAMA => "Ollama 响应中没有 message.content。",
+      PROTOCOL_OPENAI_RESPONSES => "OpenAI Responses 响应中没有 output_text 或 output 内容。",
+      PROTOCOL_ANTHROPIC => "Anthropic 响应中没有 content 文本。",
+      PROTOCOL_GEMINI => "Gemini 响应中没有 candidates[0].content.parts 文本。",
+      _ => "LLM 响应中没有可用文本。",
+    }
+    .to_string()
+  })?;
 
-  Ok(content.to_string())
+  Ok(content)
 }
 
 async fn analyze_chunk(
@@ -590,9 +804,10 @@ fn parse_models(value: &Value) -> Vec<String> {
 }
 
 pub async fn fetch_models(config: &LlmConfig) -> Result<Vec<String>, String> {
+  let protocol = protocol_name(config)?;
   let url = models_url(config)?;
   let client = build_client(config, Duration::from_secs(30))?;
-  let response = request_headers(client.get(&url), config)
+  let response = request_headers(client.get(&url), config, protocol)
     .send()
     .await
     .map_err(|error| format!("无法连接 LLM 接口：{error}"))?;
@@ -605,7 +820,16 @@ pub async fn fetch_models(config: &LlmConfig) -> Result<Vec<String>, String> {
     .json()
     .await
     .map_err(|error| format!("模型列表返回的不是有效 JSON：{error}"))?;
-  let models = parse_models(&value);
+  let models: Vec<String> = parse_models(&value)
+    .into_iter()
+    .map(|model| {
+      if protocol == PROTOCOL_GEMINI {
+        model.strip_prefix("models/").unwrap_or(&model).to_string()
+      } else {
+        model
+      }
+    })
+    .collect();
 
   if models.is_empty() {
     return Err("LLM 接口没有返回可用模型列表。".into());
@@ -675,6 +899,27 @@ mod tests {
       api_key: String::new(),
       proxy: None,
     };
+    let responses_config = |endpoint: &str| LlmConfig {
+      protocol: "openai-responses".into(),
+      endpoint: endpoint.into(),
+      model: "gpt-4.1-mini".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let anthropic_config = |endpoint: &str| LlmConfig {
+      protocol: "anthropic".into(),
+      endpoint: endpoint.into(),
+      model: "claude-opus-4-8".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let gemini_config = |endpoint: &str| LlmConfig {
+      protocol: "gemini".into(),
+      endpoint: endpoint.into(),
+      model: "gemini-2.5-flash".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
 
     assert_eq!(
       chat_url(&openai_config("https://api.deepseek.com/v1/")).unwrap(),
@@ -706,6 +951,49 @@ mod tests {
     assert_eq!(
       chat_url(&ollama_config("http://localhost:11434/v1")).unwrap(),
       "http://localhost:11434/api/chat"
+    );
+    assert_eq!(
+      chat_url(&responses_config("https://api.openai.com/v1")).unwrap(),
+      "https://api.openai.com/v1/responses"
+    );
+    assert_eq!(
+      models_url(&responses_config("https://api.openai.com/v1/responses")).unwrap(),
+      "https://api.openai.com/v1/models"
+    );
+    assert_eq!(
+      chat_url(&anthropic_config("https://api.anthropic.com")).unwrap(),
+      "https://api.anthropic.com/v1/messages"
+    );
+    assert_eq!(
+      chat_url(&anthropic_config("https://api.anthropic.com/v1")).unwrap(),
+      "https://api.anthropic.com/v1/messages"
+    );
+    assert_eq!(
+      models_url(&anthropic_config("https://api.anthropic.com/v1/models")).unwrap(),
+      "https://api.anthropic.com/v1/models"
+    );
+    assert_eq!(
+      chat_url(&gemini_config("https://generativelanguage.googleapis.com")).unwrap(),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    );
+    assert_eq!(
+      chat_url(&gemini_config(
+        "https://generativelanguage.googleapis.com/v1beta"
+      ))
+      .unwrap(),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    );
+    assert_eq!(
+      models_url(&gemini_config("https://generativelanguage.googleapis.com")).unwrap(),
+      "https://generativelanguage.googleapis.com/v1beta/models"
+    );
+    let prefixed_gemini = LlmConfig {
+      model: "models/gemini-2.5-flash".into(),
+      ..gemini_config("https://generativelanguage.googleapis.com/v1beta")
+    };
+    assert_eq!(
+      chat_url(&prefixed_gemini).unwrap(),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     );
     assert!(chat_url(&openai_config("ftp://example.com")).is_err());
   }
@@ -1094,5 +1382,231 @@ This note is not JSON: {}"#;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "delete");
+  }
+
+  #[tokio::test]
+  async fn analyzes_against_openai_responses_endpoint() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let content = json!({
+      "results": [{
+        "id": "cand-1",
+        "verdict": "delete",
+        "confidence": 0.8,
+        "reason": "旧安装包",
+        "risk": "medium"
+      }]
+    })
+    .to_string();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("POST /v1/responses "));
+      let lower = request.to_lowercase();
+      assert!(lower.contains("authorization: bearer test-key"));
+      let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
+      assert!(body.contains("\"instructions\""));
+      assert!(body.contains("\"input\""));
+      assert!(body.contains("\"max_output_tokens\":4096"));
+      write_response(
+        &mut stream,
+        &json!({
+          "output": [
+            {
+              "type": "reasoning",
+              "content": [{ "type": "output_text", "text": "ignore" }]
+            },
+            {
+              "type": "message",
+              "content": [{ "type": "output_text", "text": content }]
+            }
+          ]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "openai-responses".into(),
+      endpoint: format!("http://{address}/v1"),
+      model: "gpt-4.1-mini".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0].verdict, "delete");
+  }
+
+  #[tokio::test]
+  async fn analyzes_against_anthropic_messages_endpoint() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let content = json!({
+      "results": [{
+        "id": "cand-1",
+        "verdict": "keep",
+        "confidence": 0.9,
+        "reason": "个人文件",
+        "risk": "high"
+      }]
+    })
+    .to_string();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("POST /v1/messages "));
+      let lower = request.to_lowercase();
+      assert!(lower.contains("x-api-key: test-key"));
+      assert!(lower.contains("anthropic-version: 2023-06-01"));
+      assert!(!lower.contains("authorization: bearer"));
+      let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
+      assert!(body.contains("\"max_tokens\":4096"));
+      assert!(body.contains("\"system\""));
+      assert!(body.contains("\"messages\""));
+      write_response(
+        &mut stream,
+        &json!({
+          "content": [
+            { "type": "thinking", "thinking": "ignore" },
+            { "type": "text", "text": content }
+          ]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "anthropic".into(),
+      endpoint: format!("http://{address}"),
+      model: "claude-opus-4-8".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0].verdict, "keep");
+  }
+
+  #[tokio::test]
+  async fn analyzes_against_gemini_api_endpoint() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let content = json!({
+      "results": [{
+        "id": "cand-1",
+        "verdict": "review",
+        "confidence": 0.6,
+        "reason": "需要确认",
+        "risk": "medium"
+      }]
+    })
+    .to_string();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("POST /v1beta/models/gemini-2.5-flash:generateContent "));
+      let lower = request.to_lowercase();
+      assert!(lower.contains("x-goog-api-key: test-key"));
+      let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
+      assert!(body.contains("\"systemInstruction\""));
+      assert!(body.contains("\"generationConfig\""));
+      assert!(body.contains("\"responseMimeType\":\"application/json\""));
+      assert!(body.contains("\"role\":\"user\""));
+      write_response(
+        &mut stream,
+        &json!({
+          "candidates": [{
+            "content": {
+              "parts": [
+                { "text": "ignore", "thought": true },
+                { "text": content }
+              ]
+            }
+          }]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "gemini".into(),
+      endpoint: format!("http://{address}"),
+      model: "gemini-2.5-flash".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0].verdict, "review");
+  }
+
+  #[tokio::test]
+  async fn fetches_anthropic_model_list() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("GET /v1/models "));
+      let lower = request.to_lowercase();
+      assert!(lower.contains("x-api-key: test-key"));
+      assert!(lower.contains("anthropic-version: 2023-06-01"));
+      write_response(
+        &mut stream,
+        &json!({
+          "data": [{ "id": "claude-a" }, { "id": "claude-b" }]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "anthropic".into(),
+      endpoint: format!("http://{address}"),
+      model: "claude-opus-4-8".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let models = fetch_models(&config).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(models, vec!["claude-a", "claude-b"]);
+  }
+
+  #[tokio::test]
+  async fn fetches_gemini_model_list_without_model_prefix() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("GET /v1beta/models "));
+      let lower = request.to_lowercase();
+      assert!(lower.contains("x-goog-api-key: test-key"));
+      write_response(
+        &mut stream,
+        &json!({
+          "models": [
+            { "name": "models/gemini-2.5-flash" },
+            { "name": "models/gemini-2.5-pro" }
+          ]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "gemini".into(),
+      endpoint: format!("http://{address}/v1beta"),
+      model: "gemini-2.5-flash".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let models = fetch_models(&config).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(models, vec!["gemini-2.5-flash", "gemini-2.5-pro"]);
   }
 }

@@ -157,7 +157,12 @@ export interface AiVerdict {
   risk: 'low' | 'medium' | 'high';
 }
 
-export type LlmProtocol = 'openai' | 'ollama';
+export type LlmProtocol =
+  | 'openai'
+  | 'openai-responses'
+  | 'anthropic'
+  | 'gemini'
+  | 'ollama';
 
 export interface LlmConfig {
   protocol: LlmProtocol;

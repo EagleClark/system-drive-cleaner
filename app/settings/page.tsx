@@ -49,7 +49,25 @@ const PROTOCOL_DEFAULTS: Record<
     endpoint: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
     placeholder: 'https://api.deepseek.com/v1',
-    endpointHint: '填到 /v1 即可，程序会自动拼接 /chat/completions 与 /models。',
+    endpointHint: '填到 /v1 即可，程序会自动拼接 /chat/completions 与 /models。兼容 DeepSeek 等服务。',
+  },
+  'openai-responses': {
+    endpoint: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+    placeholder: 'https://api.openai.com/v1',
+    endpointHint: '填到 /v1 即可，程序会使用 /responses 与 /models。',
+  },
+  anthropic: {
+    endpoint: 'https://api.anthropic.com',
+    model: 'claude-opus-4-8',
+    placeholder: 'https://api.anthropic.com',
+    endpointHint: '填到服务根地址即可，程序会使用 /v1/messages 与 /v1/models。',
+  },
+  gemini: {
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.5-flash',
+    placeholder: 'https://generativelanguage.googleapis.com/v1beta',
+    endpointHint: '填到 /v1beta 或服务根地址，程序会拼接 /models/{model}:generateContent 与 /models。',
   },
   ollama: {
     endpoint: 'http://localhost:11434',
@@ -60,7 +78,10 @@ const PROTOCOL_DEFAULTS: Record<
 };
 
 const PROTOCOL_OPTIONS = [
-  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'openai', label: 'OpenAI Chat Completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+  { value: 'anthropic', label: 'Anthropic Messages' },
+  { value: 'gemini', label: 'Gemini API' },
   { value: 'ollama', label: 'Ollama 原生' },
 ];
 
@@ -256,7 +277,7 @@ export default function SettingsPage() {
 
           <div className="settings-field">
             <label htmlFor="llm-protocol">
-              <ApiOutlined /> 接口协议
+              <ApiOutlined /> API 协议
             </label>
             <Select
               id="llm-protocol"
@@ -266,7 +287,8 @@ export default function SettingsPage() {
               data-testid="llm-protocol"
             />
             <span className="field-hint">
-              选择接口的请求格式。OpenAI 兼容适合 DeepSeek 等服务；Ollama 原生使用
+              选择接口的请求格式。OpenAI Chat Completions 兼容 DeepSeek 等常见服务；OpenAI
+              Responses、Anthropic Messages、Gemini API 使用各自原生格式；Ollama 原生使用
               <code>/api/chat</code> 与 <code>/api/tags</code>。
             </span>
           </div>

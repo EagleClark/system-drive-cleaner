@@ -65,6 +65,7 @@ jobs:
             - 大目录支持目录树逐层展开，由你选择下钻深度；AI 只研判被点击节点的直接子项
             - 目录树 AI 研判显示当前节点、发送数量和等待状态
             - 扫描与清理建议合并为同一页面：扫描时显示进度，完成后直接显示清理建议；清理建议与 AI 研判可顶部标签切换
+            - 模型协议支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 与 Ollama
             - 清理前二次确认，支持永久删除或移入回收站
             - 清理记录与 LLM 配置保存在本机
 

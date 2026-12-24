@@ -68,4 +68,60 @@ describe('LLM 配置', () => {
     expect(useLlm.getState().modelOptions).toEqual(['demo-model', 'model-b']);
     expect(useLlm.getState().enabled).toBe(false);
   });
+
+  it('新协议按远程服务检查 API Key，并在本机存储中保留', () => {
+    for (const protocol of ['openai-responses', 'anthropic', 'gemini'] as const) {
+      expect(
+        isLlmReady({
+          ...DEFAULT_LLM_CONFIG,
+          protocol,
+          endpoint: 'https://example.com/v1',
+          model: 'test-model',
+          apiKey: '',
+        }),
+      ).toBe(false);
+      expect(
+        isLlmReady({
+          ...DEFAULT_LLM_CONFIG,
+          protocol,
+          endpoint: 'https://example.com/v1',
+          model: 'test-model',
+          apiKey: 'sk-test',
+        }),
+      ).toBe(true);
+    }
+
+    resetLlmStore();
+    window.localStorage.setItem(
+      'drivetidy-llm',
+      JSON.stringify({
+        config: {
+          protocol: 'anthropic',
+          endpoint: 'https://api.anthropic.com',
+          model: 'claude-opus-4-8',
+          apiKey: 'sk-ant',
+          proxy: '',
+        },
+        modelOptions: [],
+        enabled: true,
+      }),
+    );
+    useLlm.getState().initLlm();
+    expect(useLlm.getState().config.protocol).toBe('anthropic');
+
+    window.localStorage.setItem(
+      'drivetidy-llm',
+      JSON.stringify({
+        config: {
+          protocol: 'unknown-protocol',
+          endpoint: 'https://example.com/v1',
+          model: 'test-model',
+          apiKey: 'sk-test',
+          proxy: '',
+        },
+      }),
+    );
+    useLlm.getState().initLlm();
+    expect(useLlm.getState().config.protocol).toBe('openai');
+  });
 });

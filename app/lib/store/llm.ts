@@ -1,7 +1,14 @@
 import { create } from 'zustand';
-import type { LlmConfig } from '../types';
+import type { LlmConfig, LlmProtocol } from '../types';
 
 const STORAGE_KEY = 'drivetidy-llm';
+const PROTOCOLS: LlmProtocol[] = [
+  'openai',
+  'openai-responses',
+  'anthropic',
+  'gemini',
+  'ollama',
+];
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
   protocol: 'openai',
@@ -54,7 +61,7 @@ function readStoredState(): {
     };
 
     const config = { ...DEFAULT_LLM_CONFIG, ...(parsed.config ?? {}) };
-    if (config.protocol !== 'ollama') {
+    if (!PROTOCOLS.includes(config.protocol)) {
       config.protocol = 'openai';
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "system-drive-cleaner"
-version = "0.7.0"
+version = "0.8.0"
 description = "DriveTidy — Windows C 盘分级清理与 LLM 辅助研判工具"
 authors = ["Eagle Clark"]
 license = "MIT"

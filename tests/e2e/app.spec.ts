@@ -237,10 +237,53 @@ test.describe('扫描任务', () => {
 });
 
 test.describe('AI 研判', () => {
-  test('可以切换接口协议并移除常用接口预设', async ({ page }) => {
+  test('可以切换五种接口协议并移除常用接口预设', async ({ page }) => {
     await page.goto('/settings');
     await waitForScan(page);
     await expect(page.getByText('常用接口')).toHaveCount(0);
+
+    await page.getByTestId('llm-protocol').click();
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'OpenAI Chat Completions' })
+      .waitFor();
+    await expect(
+      page
+        .locator('.ant-select-item-option-content')
+        .filter({ hasText: 'OpenAI Responses' }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.ant-select-item-option-content')
+        .filter({ hasText: 'Anthropic Messages' }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.ant-select-item-option-content')
+        .filter({ hasText: 'Gemini API' }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.ant-select-item-option-content')
+        .filter({ hasText: 'Ollama 原生' }),
+    ).toBeVisible();
+
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'Anthropic Messages' })
+      .click();
+    await expect(page.locator('#llm-endpoint')).toHaveValue('https://api.anthropic.com');
+    await expect(page.locator('#llm-model')).toHaveValue('claude-opus-4-8');
+
+    await page.getByTestId('llm-protocol').click();
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'Gemini API' })
+      .click();
+    await expect(page.locator('#llm-endpoint')).toHaveValue(
+      'https://generativelanguage.googleapis.com/v1beta',
+    );
+    await expect(page.locator('#llm-model')).toHaveValue('gemini-2.5-flash');
 
     await page.getByTestId('llm-protocol').click();
     await page
@@ -253,7 +296,15 @@ test.describe('AI 研判', () => {
     await page.getByTestId('llm-protocol').click();
     await page
       .locator('.ant-select-item-option-content')
-      .filter({ hasText: 'OpenAI 兼容' })
+      .filter({ hasText: 'OpenAI Responses' })
+      .click();
+    await expect(page.locator('#llm-endpoint')).toHaveValue('https://api.openai.com/v1');
+    await expect(page.locator('#llm-model')).toHaveValue('gpt-4.1-mini');
+
+    await page.getByTestId('llm-protocol').click();
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'OpenAI Chat Completions' })
       .click();
     await expect(page.locator('#llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
     await expect(page.locator('#llm-model')).toHaveValue('deepseek-chat');

@@ -244,7 +244,7 @@ export default function AiReviewPage() {
               {!llmReady
                 ? configured
                   ? '远程服务通常需要一个 API Key；本地 Ollama 等无需鉴权的接口可以留空。模型配置完整前，候选查找与 AI 研判都不会开启。'
-                  : '支持 OpenAI 兼容协议与 Ollama 原生协议。可以先用“获取模型列表”选择模型。'
+                  : '支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 与 Ollama 原生协议。可以先用“获取模型列表”选择模型。'
                 : '你可以在设置中重新开启；关闭时不会查找 AI 候选，也不会向任何模型服务发送数据。'}
             </span>
           </div>

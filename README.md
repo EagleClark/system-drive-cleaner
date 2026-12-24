@@ -1,8 +1,8 @@
 # DriveTidy
 
-**面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI 兼容或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
+**面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.7.0**
+当前版本：**v0.8.0**
 
 ![DriveTidy 空间概览](docs/screenshots/overview.png)
 
@@ -65,7 +65,7 @@
 - **深度和广度都由人控制。** 目录树不会自动递归调用模型；只有点击某个节点的 AI 按钮才会发送请求。你可以先看大小和路径，再决定下钻或忽略。
 - **点击后有明确反馈。** 目录树顶部会显示正在研判的节点、本层项目数、本次发送数量和等待模型状态；操作按钮使用更大字号与高对比度样式，研判期间不会只留下一个不易察觉的小图标。
 - **树节点也能处理。** 目录树中的节点可以勾选后移入回收站或永久删除，也可以标记“不处理”；忽略的节点会从后续目录树中隐藏，并在“不处理清单”里恢复。
-- 支持 OpenAI 兼容协议（`/chat/completions`、`/models`）和 Ollama 原生协议（`/api/chat`、`/api/tags`）。
+- 支持 OpenAI Chat Completions（`/chat/completions`、`/models`）、OpenAI Responses（`/responses`、`/models`）、Anthropic Messages（`/v1/messages`、`/v1/models`）、Gemini API（`/models/{model}:generateContent`、`/models`）与 Ollama 原生协议（`/api/chat`、`/api/tags`）。
 - 模型返回“建议清理 / 建议保留 / 需要确认”、置信度、中文理由与风险等级。
 - **不会自动勾选、不会自动删除。** 只提供“勾选 AI 建议清理项”的显式按钮，最终仍需二次确认。
 - 可配置接口地址、模型名称、API Key 与可选网络代理，并支持测试连接。
@@ -169,7 +169,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
 - **桌面端**：Tauri 2.13.1（Rust）
 - **前端**：Next.js 16.5.3（静态导出）、React 19.3.1、Ant Design 6.7.4、Tailwind CSS 4.3.5、Zustand 5.1.0
 - **扫描与清理**：Rust 标准库遍历、Rayon 并行任务、`trash` 回收站集成、`glob` 路径展开、`windows-sys` 系统 API
-- **LLM 请求**：`reqwest` + rustls（OpenAI 兼容 / Ollama 原生协议，支持 HTTP 代理）
+- **LLM 请求**：`reqwest` + rustls（OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / Gemini API / Ollama 原生协议，支持 HTTP 代理）
 - **构建 / 质量**：TypeScript 6.0.3、ESLint 10.17.0、Vitest 5.1.2、Playwright 1.66.1、Rust 内置测试
 
 ## 实现架构
@@ -179,7 +179,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
   - `scan_job.rs`：后台扫描任务管理器、逐项清单、取消与状态快照；
   - `clean.rs`：安全校验、永久删除、移入回收站、空回收站、部分失败统计；
   - `candidates.rs`：AI 候选项发现、目录树按层展开与节点登记、安全清理；
-  - `llm.rs`：提示词、OpenAI 兼容 / Ollama 原生请求、模型列表获取、分批研判、JSON 解析与自动重试；
+  - `llm.rs`：提示词、多协议请求、模型列表获取、分批研判、JSON 解析与自动重试；
   - `rules.rs` / `history.rs` / `platform.rs` / `types.rs`：规则加载、历史记录、Windows API 与数据类型；
   - Tauri 命令负责启动后台扫描、读取任务状态、取消扫描与路径定位；清理结果写入本机历史。
 - **共享规则**（`shared/cleanup-rules.json`）：同一份数据同时驱动 Rust 扫描器与 TypeScript 展示层，避免两端规则分叉。
@@ -241,9 +241,9 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 
 当前基线：
 
-- Vitest：39 项通过；
+- Vitest：40 项通过；
 - Playwright：13 项通过；
-- Rust：48 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
+- Rust：53 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
 ## 构建与发布
 
@@ -256,7 +256,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/DriveTidy_0.7.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DriveTidy_0.8.0_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -264,8 +264,8 @@ src-tauri/target/release/bundle/nsis/DriveTidy_0.7.0_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 ## 已知限制
@@ -283,7 +283,7 @@ git push origin v0.7.0
 - AI 研判只有在接口、模型、远程服务所需 API Key 完整且在设置中开启时才会运行；未配置时不会查找 AI 候选。
 - 模型返回 JSON 的格式仍取决于具体模型；应用会分批请求、兼容常见格式并在解析失败时自动重试，但不保证所有模型始终稳定输出。
 - AI 大目录候选只在当前用户目录与 AppData 内查找；Windows、Program Files、ProgramData 等系统目录不会进入 AI 候选，仍由清理规则或手工处理。
-- 当前支持的接口协议为 OpenAI 兼容与 Ollama 原生；其他协议需要自行提供兼容网关。
+- 当前支持的接口协议为 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 与 Ollama 原生；其他协议需要自行提供兼容网关。
 - 大目录候选可能包含应用数据、个人文件或开发工具；应用会给出“大目录”标识，清理前必须逐项确认。
 - 目录树一次只加载直接子项，单个目录最多显示前 200 大项；AI 研判目录节点时最多发送前 24 大子项。需要更细的粒度时请继续展开子目录或单独研判文件。
 - 目录树批量展开支持 1–3 层，单棵树最多加载约 600 个节点；超出后可以手动展开。目录树不会自动调用模型，只有点击某个节点的 AI 按钮才会发送请求。
@@ -301,7 +301,14 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 路径中的当前用户目录前缀替换为 `%USERPROFILE%`；
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
-- 获取模型列表只请求 OpenAI 兼容接口的 `/models` 或 Ollama 的 `/api/tags`，不会上传任何本机文件数据。
+- 获取模型列表只请求当前协议对应的模型列表接口（OpenAI `/models`、Anthropic `/v1/models`、Gemini `/models`、Ollama `/api/tags`），不会上传任何本机文件数据。
+
+## v0.8.0 更新摘要
+
+1. **扩展模型协议**：新增 OpenAI Responses、Anthropic Messages、Gemini API；保留 OpenAI Chat Completions 与 Ollama 原生。
+2. **协议原生调用**：按协议分别处理请求地址、鉴权头、请求体和响应文本解析，覆盖 `/responses`、`/v1/messages` 与 Gemini `generateContent`。
+3. **模型列表适配**：支持 Anthropic `/v1/models`、Gemini `/models`，并保留 OpenAI 与 Ollama 模型列表。
+4. **设置页对齐**：协议下拉使用与 DSH 类似的名称和顺序：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API，最后保留 Ollama 原生。
 
 ## v0.7.0 更新摘要
 
