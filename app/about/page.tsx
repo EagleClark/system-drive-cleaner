@@ -55,7 +55,7 @@ export default function AboutPage() {
                 <span>Windows C 盘分级清理与 LLM 辅助研判工具</span>
               </div>
             </div>
-            <span className="settings-version">v{appInfo?.version ?? '0.3.1'}</span>
+            <span className="settings-version">v{appInfo?.version ?? '0.4.0'}</span>
           </div>
 
           <p className="about-copy about-lead">
@@ -107,6 +107,9 @@ export default function AboutPage() {
               </li>
               <li>
                 API Key 只保存在本机 WebView 的 localStorage 中，不会发送到 DriveTidy 服务器。
+              </li>
+              <li>
+                模型列表与“不处理清单”也只保存在本机 WebView 的 localStorage 中，不会上传。
               </li>
               <li>不收集遥测，不要求登录，没有 DriveTidy 自营服务器。</li>
               <li>任何 AI 建议都不会自动勾选或删除，必须由你确认。</li>

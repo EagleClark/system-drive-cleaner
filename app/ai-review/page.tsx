@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowRightOutlined,
   DeleteOutlined,
+  EyeInvisibleOutlined,
   ExperimentOutlined,
   FileSearchOutlined,
   LockOutlined,
@@ -17,6 +18,7 @@ import { CandidateRow } from './components/CandidateRow';
 import { CleanConfirmModal, type ConfirmCleanItem } from '../components/CleanConfirmModal';
 import { CleanResultModal } from '../components/CleanResultModal';
 import { EmptyState } from '../components/EmptyState';
+import { IgnoredCandidatesModal } from './components/IgnoredCandidatesModal';
 import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
@@ -35,7 +37,7 @@ const PAGE_TITLE = (
 );
 
 const PAGE_DESCRIPTION =
-  '长期未变化的缓存、日志与安装包会被列为候选。AI 只看到元数据，结论不会自动执行。';
+  '长期未变化的缓存、日志、安装包，以及体积较大的未分类目录会被列为候选。AI 只看到元数据，结论不会自动执行。';
 
 export default function AiReviewPage() {
   const { message } = App.useApp();
@@ -43,12 +45,18 @@ export default function AiReviewPage() {
   const scanning = useCleanup((state) => state.scanning);
   const scanLabel = useCleanup((state) => state.scanLabel);
   const candidates = useCleanup((state) => state.candidates);
+  const ignoredCandidates = useCleanup((state) => state.ignoredCandidates);
   const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
   const verdicts = useCleanup((state) => state.verdicts);
   const selectedCandidateIds = useCleanup((state) => state.selectedCandidateIds);
   const toggleCandidate = useCleanup((state) => state.toggleCandidate);
   const setCandidateSelection = useCleanup((state) => state.setCandidateSelection);
   const clearCandidateSelection = useCleanup((state) => state.clearCandidateSelection);
+  const ignoreCandidate = useCleanup((state) => state.ignoreCandidate);
+  const unignoreCandidate = useCleanup((state) => state.unignoreCandidate);
+  const restoreAllIgnoredCandidates = useCleanup(
+    (state) => state.restoreAllIgnoredCandidates,
+  );
   const analyzeAll = useCleanup((state) => state.analyzeAll);
   const analyzing = useCleanup((state) => state.analyzing);
   const cleaning = useCleanup((state) => state.cleaning);
@@ -63,6 +71,7 @@ export default function AiReviewPage() {
   const [resultOpen, setResultOpen] = useState(false);
   const [result, setResult] = useState<CleanResult | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [ignoredOpen, setIgnoredOpen] = useState(false);
 
   const configured = isLlmConfigured(config);
   const llmReady = isLlmReady(config);
@@ -139,6 +148,14 @@ export default function AiReviewPage() {
     }
   };
 
+  const handleIgnore = (candidateId: string) => {
+    const candidate = candidates.find((item) => item.id === candidateId);
+    ignoreCandidate(candidateId);
+    message.info(
+      `已把 ${candidate?.name ?? '这个项目'} 加入不处理清单，可在页面右上角管理。`,
+    );
+  };
+
   return (
     <div className="app-page ai-page">
       <PageIntro
@@ -146,23 +163,33 @@ export default function AiReviewPage() {
         title={PAGE_TITLE}
         description={PAGE_DESCRIPTION}
         actions={
-          <AppLink
-            href="/settings"
-            className={`model-chip${canAnalyze ? ' is-ready' : ''}`}
-            data-testid="model-chip"
-          >
-            <span className="model-chip-dot" />
-            <span>
-              {!llmReady
-                ? configured
-                  ? '还差 API Key'
-                  : '尚未配置模型'
-                : !llmEnabled
-                  ? 'AI 研判已关闭'
-                  : config.model || '未填写模型'}
-            </span>
-            <SettingOutlined />
-          </AppLink>
+          <div className="ai-intro-actions">
+            <Button
+              className="ai-ignored-trigger"
+              icon={<EyeInvisibleOutlined />}
+              onClick={() => setIgnoredOpen(true)}
+              data-testid="ai-open-ignored"
+            >
+              不处理清单（{ignoredCandidates.length}）
+            </Button>
+            <AppLink
+              href="/settings"
+              className={`model-chip${canAnalyze ? ' is-ready' : ''}`}
+              data-testid="model-chip"
+            >
+              <span className="model-chip-dot" />
+              <span>
+                {!llmReady
+                  ? configured
+                    ? '还差 API Key'
+                    : '尚未配置模型'
+                  : !llmEnabled
+                    ? 'AI 研判已关闭'
+                    : config.model || '未填写模型'}
+              </span>
+              <SettingOutlined />
+            </AppLink>
+          </div>
         }
       />
 
@@ -178,14 +205,14 @@ export default function AiReviewPage() {
               {!llmReady
                 ? configured
                   ? '再填一个 API Key，就可以开始研判'
-                  : '配置一个 OpenAI 兼容接口，就能开始研判'
+                  : '配置一个模型接口，就能开始研判'
                 : 'AI 研判当前已关闭'}
             </strong>
             <span>
               {!llmReady
                 ? configured
                   ? '远程服务通常需要一个 API Key；本地 Ollama 等无需鉴权的接口可以留空。模型配置完整前，候选查找与 AI 研判都不会开启。'
-                  : '支持 DeepSeek、OpenAI 兼容服务，以及 Ollama 等本地模型。可以先用“获取模型列表”选择模型。'
+                  : '支持 OpenAI 兼容协议与 Ollama 原生协议。可以先用“获取模型列表”选择模型。'
                 : '你可以在设置中重新开启；关闭时不会查找 AI 候选，也不会向任何模型服务发送数据。'}
             </span>
           </div>
@@ -198,8 +225,9 @@ export default function AiReviewPage() {
       <div className="ai-privacy-note reveal">
         <LockOutlined />
         <span>
-          候选列表来自本地的大小、年龄规则预筛，不调用模型。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
-          <code>%USERPROFILE%</code>。不会读取或上传文件内容。
+          候选列表来自本地的大小、名称、年龄规则预筛，不调用模型。标注为“大目录”的候选只是待判断的较大目录，并不一定是垃圾。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
+          <code>%USERPROFILE%</code>。大目录只在当前用户目录与 AppData 内查找，不会扫描系统目录或
+          Program Files。不会读取或上传文件内容。
         </span>
       </div>
 
@@ -244,8 +272,11 @@ export default function AiReviewPage() {
             <div className="panel-kicker">CANDIDATES</div>
             <h2>先让模型替你排一遍优先级</h2>
             <p>
-              这些项目由本地大小、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
+              这些项目由本地大小、名称、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
               但不会替你勾选或删除任何内容。
+            </p>
+            <p className="ai-summary-note">
+              “大目录”只是未能明确归类的较大目录，可能包含应用数据、个人文件或开发工具；清理前请逐项确认。
             </p>
           </div>
           <Button
@@ -292,7 +323,7 @@ export default function AiReviewPage() {
         <EmptyState
           icon={<FileSearchOutlined />}
           title="没有需要 AI 研判的候选项"
-          description="当前没有发现长期未变化的大型缓存、日志或旧安装包。也可以再扫描一次。"
+          description="当前没有可见候选。如果之前把项目标记为“不处理”，可以在右上角的“不处理清单”中恢复；也可以再扫描一次。"
           action={
             <Button
               loading={scanning}
@@ -331,8 +362,9 @@ export default function AiReviewPage() {
                 candidate={candidate}
                 verdict={verdicts[candidate.id]}
                 checked={selectedCandidateIds.includes(candidate.id)}
-                disabled={cleaning || processing}
+                disabled={busy}
                 onToggle={toggleCandidate}
+                onIgnore={handleIgnore}
               />
             ))}
           </div>
@@ -397,6 +429,20 @@ export default function AiReviewPage() {
         open={resultOpen}
         result={result}
         onClose={() => setResultOpen(false)}
+      />
+
+      <IgnoredCandidatesModal
+        open={ignoredOpen}
+        candidates={ignoredCandidates}
+        onClose={() => setIgnoredOpen(false)}
+        onRestore={(candidateId) => {
+          unignoreCandidate(candidateId);
+          message.success('已恢复到候选项列表。');
+        }}
+        onRestoreAll={() => {
+          restoreAllIgnoredCandidates();
+          message.success('已全部恢复到候选项列表。');
+        }}
       />
     </div>
   );

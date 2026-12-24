@@ -4,6 +4,7 @@ import type { LlmConfig } from '../types';
 const STORAGE_KEY = 'drivetidy-llm';
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
+  protocol: 'openai',
   endpoint: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
   apiKey: '',
@@ -12,45 +13,73 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
 
 interface LlmStore {
   config: LlmConfig;
+  modelOptions: string[];
   enabled: boolean;
   initialized: boolean;
   initLlm: () => void;
   updateConfig: (patch: Partial<LlmConfig>) => void;
+  setModelOptions: (models: string[]) => void;
   setEnabled: (enabled: boolean) => void;
 }
 
-function readStoredState(): { config: LlmConfig; enabled: boolean } {
+function normalizeModels(models: string[]): string[] {
+  return Array.from(
+    new Set(
+      models
+        .map((model) => model.trim())
+        .filter((model) => model.length > 0),
+    ),
+  );
+}
+
+function readStoredState(): {
+  config: LlmConfig;
+  modelOptions: string[];
+  enabled: boolean;
+} {
   if (typeof window === 'undefined') {
-    return { config: DEFAULT_LLM_CONFIG, enabled: true };
+    return { config: DEFAULT_LLM_CONFIG, modelOptions: [], enabled: true };
   }
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { config: DEFAULT_LLM_CONFIG, enabled: true };
+      return { config: DEFAULT_LLM_CONFIG, modelOptions: [], enabled: true };
     }
 
     const parsed = JSON.parse(raw) as {
       config?: Partial<LlmConfig>;
+      modelOptions?: string[];
       enabled?: boolean;
     };
 
+    const config = { ...DEFAULT_LLM_CONFIG, ...(parsed.config ?? {}) };
+    if (config.protocol !== 'ollama') {
+      config.protocol = 'openai';
+    }
+
     return {
-      config: { ...DEFAULT_LLM_CONFIG, ...(parsed.config ?? {}) },
+      config,
+      modelOptions: Array.isArray(parsed.modelOptions)
+        ? normalizeModels(parsed.modelOptions)
+        : [],
       enabled: parsed.enabled !== false,
     };
   } catch {
-    return { config: DEFAULT_LLM_CONFIG, enabled: true };
+    return { config: DEFAULT_LLM_CONFIG, modelOptions: [], enabled: true };
   }
 }
 
-function persist(config: LlmConfig, enabled: boolean) {
+function persist(config: LlmConfig, modelOptions: string[], enabled: boolean) {
   if (typeof window === 'undefined') {
     return;
   }
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ config, enabled }));
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ config, modelOptions, enabled }),
+    );
   } catch {
     // 本地存储不可用时仍允许当次使用。
   }
@@ -76,10 +105,15 @@ function isLocalEndpoint(endpoint: string): boolean {
 }
 
 export function isLlmReady(config: LlmConfig): boolean {
-  return (
-    isLlmConfigured(config) &&
-    (Boolean(config.apiKey.trim()) || isLocalEndpoint(config.endpoint))
-  );
+  if (!isLlmConfigured(config)) {
+    return false;
+  }
+
+  if (config.protocol === 'ollama') {
+    return true;
+  }
+
+  return Boolean(config.apiKey.trim()) || isLocalEndpoint(config.endpoint);
 }
 
 export function isLlmActive(config: LlmConfig, enabled: boolean): boolean {
@@ -88,6 +122,7 @@ export function isLlmActive(config: LlmConfig, enabled: boolean): boolean {
 
 export const useLlm = create<LlmStore>()((set, get) => ({
   config: DEFAULT_LLM_CONFIG,
+  modelOptions: [],
   enabled: true,
   initialized: false,
   initLlm: () => {
@@ -97,11 +132,16 @@ export const useLlm = create<LlmStore>()((set, get) => ({
   updateConfig: (patch) => {
     const next = { ...get().config, ...patch };
     set({ config: next });
-    persist(next, get().enabled);
+    persist(next, get().modelOptions, get().enabled);
+  },
+  setModelOptions: (models) => {
+    const next = normalizeModels(models);
+    set({ modelOptions: next });
+    persist(get().config, next, get().enabled);
   },
   setEnabled: (enabled) => {
     set({ enabled });
-    persist(get().config, enabled);
+    persist(get().config, get().modelOptions, enabled);
   },
 }));
 
@@ -111,6 +151,7 @@ export function resetLlmStore() {
   }
   useLlm.setState({
     config: DEFAULT_LLM_CONFIG,
+    modelOptions: [],
     enabled: true,
     initialized: false,
   });

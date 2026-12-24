@@ -126,6 +126,44 @@ describe('AI 研判', () => {
     });
     expect(screen.getByTestId('ai-bulk-select')).toBeInTheDocument();
   });
+
+  it('可以标记不处理并在不处理清单中恢复', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-test' });
+    renderWithAntd(<AiReviewPage />);
+
+    const scanButton = await screen.findByTestId('ai-scan-candidates');
+    await user.click(scanButton);
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('candidate-ignore-demo-cand-1')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+
+    await user.click(screen.getByTestId('candidate-ignore-demo-cand-1'));
+    expect(screen.queryByTestId('candidate-row-demo-cand-1')).not.toBeInTheDocument();
+    expect(useCleanup.getState().ignoredCandidates).toHaveLength(1);
+    expect(
+      window.localStorage.getItem('drivetidy-ignored-candidates'),
+    ).toContain('demo-cand-1');
+    expect(screen.getByTestId('ai-open-ignored')).toHaveTextContent('不处理清单（1）');
+
+    await useCleanup.getState().scanOnlyCandidates();
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-analyze-button')).toBeEnabled();
+    });
+    expect(screen.queryByTestId('candidate-row-demo-cand-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('ai-open-ignored'));
+    expect(screen.getByTestId('ignored-modal')).toHaveTextContent(
+      'Windows11_23H2_Chinese_x64.iso',
+    );
+    await user.click(screen.getByTestId('ignored-restore-demo-cand-1'));
+    expect(screen.getByTestId('candidate-row-demo-cand-1')).toBeInTheDocument();
+    await user.click(screen.getByTestId('ignored-close'));
+    expect(useCleanup.getState().ignoredCandidates).toHaveLength(0);
+  });
 });
 
 describe('清理记录与设置', () => {
@@ -141,6 +179,8 @@ describe('清理记录与设置', () => {
     renderWithAntd(<SettingsPage />);
 
     expect(screen.getByTestId('llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
+    expect(screen.getByTestId('llm-protocol')).toBeInTheDocument();
+    expect(screen.queryByText('常用接口')).not.toBeInTheDocument();
     expect(screen.getByTestId('llm-test-button')).toBeDisabled();
     expect(screen.getByTestId('llm-enabled')).toBeDisabled();
 
@@ -163,8 +203,19 @@ describe('清理记录与设置', () => {
     await user.click(screen.getByTestId('llm-fetch-models'));
 
     await waitFor(() => {
-      expect(screen.getByText(/已获取 4 个模型/)).toBeInTheDocument();
+      expect(screen.getByTestId('llm-model-picker')).toBeInTheDocument();
+      expect(screen.getByText('全选（4）')).toBeInTheDocument();
     });
+    await user.click(screen.getByText('deepseek-reasoner'));
+    await user.click(screen.getByTestId('llm-save-models'));
+
+    await waitFor(() => {
+      expect(useLlm.getState().modelOptions).toEqual([
+        'deepseek-chat',
+        'deepseek-reasoner',
+      ]);
+    });
+    expect(screen.getByText(/已把 2 个模型加入列表/)).toBeInTheDocument();
   });
 
   it('设置与关于页面内容分离', () => {

@@ -3,6 +3,7 @@
 import {
   ClockCircleOutlined,
   DeleteOutlined,
+  EyeInvisibleOutlined,
   FileOutlined,
   FolderOutlined,
   FolderOpenOutlined,
@@ -34,12 +35,14 @@ export function CandidateRow({
   checked,
   disabled,
   onToggle,
+  onIgnore,
 }: {
   candidate: AiCandidate;
   verdict?: AiVerdict;
   checked: boolean;
   disabled: boolean;
   onToggle: (candidateId: string) => void;
+  onIgnore: (candidateId: string) => void;
 }) {
   const { message } = App.useApp();
   const verdictKey = verdict?.verdict ?? 'none';
@@ -76,7 +79,13 @@ export function CandidateRow({
             {candidate.kind === 'folder' ? <FolderOutlined /> : <FileOutlined />}
           </span>
           <h3>{candidate.name}</h3>
-          <span className="candidate-source">{candidate.source}</span>
+          <span
+            className={`candidate-source${
+              candidate.source === '大目录' ? ' is-large-dir' : ''
+            }`}
+          >
+            {candidate.source}
+          </span>
         </div>
         <code className="candidate-path">{candidate.path}</code>
         <div className="candidate-meta">
@@ -86,18 +95,31 @@ export function CandidateRow({
           <span className="meta-dot" />
           <span>{formatCount(candidate.fileCount)} 个文件</span>
         </div>
-        <button
-          type="button"
-          className="candidate-open-button"
-          title="在资源管理器中查看"
-          onClick={() => {
-            void openLocation();
-          }}
-          data-testid={`candidate-open-${candidate.id}`}
-        >
-          <FolderOpenOutlined />
-          {candidate.kind === 'folder' ? '打开文件夹' : '在文件夹中显示'}
-        </button>
+        <div className="candidate-actions">
+          <button
+            type="button"
+            className="candidate-open-button"
+            title="在资源管理器中查看"
+            onClick={() => {
+              void openLocation();
+            }}
+            data-testid={`candidate-open-${candidate.id}`}
+          >
+            <FolderOpenOutlined />
+            {candidate.kind === 'folder' ? '打开文件夹' : '在文件夹中显示'}
+          </button>
+          <button
+            type="button"
+            className="candidate-ignore-button"
+            title="不处理这个项目，并从后续候选中隐藏"
+            disabled={disabled}
+            onClick={() => onIgnore(candidate.id)}
+            data-testid={`candidate-ignore-${candidate.id}`}
+          >
+            <EyeInvisibleOutlined />
+            不处理
+          </button>
+        </div>
       </div>
 
       <div className={`candidate-verdict verdict-${verdictKey}`}>

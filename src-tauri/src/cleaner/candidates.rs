@@ -15,11 +15,13 @@ use std::sync::{Mutex, OnceLock};
 
 const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
 const CACHE_MIN_AGE_DAYS: u64 = 30;
+const LARGE_DIR_MIN_BYTES: u64 = 512 * 1024 * 1024;
 const LARGE_FILE_MIN_BYTES: u64 = 50 * 1024 * 1024;
 const LARGE_FILE_MIN_AGE_DAYS: u64 = 14;
 const CACHE_CANDIDATE_LIMIT: usize = 20;
+const LARGE_DIR_CANDIDATE_LIMIT: usize = 20;
 const FILE_CANDIDATE_LIMIT: usize = 12;
-const TOTAL_CANDIDATE_LIMIT: usize = 32;
+const TOTAL_CANDIDATE_LIMIT: usize = 52;
 
 #[derive(Default)]
 pub struct CandidateStore(pub Mutex<Vec<AiCandidate>>);
@@ -360,16 +362,157 @@ fn collect_large_file_candidates(
   }
 }
 
-fn finish_candidates(cache: Vec<AiCandidate>, files: Vec<AiCandidate>) -> Vec<AiCandidate> {
+fn overlaps_builtin_roots(path: &Path, roots: &[String]) -> bool {
+  let normalized = normalize_lexical(path);
+  roots.iter().any(|root| {
+    path_is_same_or_ancestor(root, &normalized) || path_is_same_or_ancestor(&normalized, root)
+  })
+}
+
+fn skip_large_directory_name(name: &str) -> bool {
+  matches!(
+    name.to_lowercase().as_str(),
+    "appdata"
+      | "desktop"
+      | "documents"
+      | "downloads"
+      | "pictures"
+      | "videos"
+      | "music"
+      | "contacts"
+      | "favorites"
+      | "links"
+      | "saved games"
+      | "searches"
+      | "onedrive"
+      | "3d objects"
+      | ".ssh"
+      | ".gnupg"
+      | ".aws"
+      | ".azure"
+      | ".kube"
+      | "programs"
+      | "packages"
+  )
+}
+
+fn is_hidden_directory(name: &str, metadata: &fs::Metadata) -> bool {
+  if name.starts_with('.') {
+    return true;
+  }
+
+  #[cfg(windows)]
+  {
+    use std::os::windows::fs::MetadataExt;
+    return metadata.file_attributes() & 2 != 0;
+  }
+
+  #[cfg(not(windows))]
+  {
+    let _ = metadata;
+    false
+  }
+}
+
+/// 用户目录和 AppData 下那些名字不明确、但体积很大的目录。
+/// 这些目录不一定能清理，交给 AI 辅助判断，并由用户决定是否勾选。
+fn collect_large_directory_candidates(
+  base: &Path,
+  label: &str,
+  only_hidden: bool,
+  min_bytes: u64,
+  collector: &mut CandidateCollector,
+  cancel: &AtomicBool,
+) {
+  let Ok(read) = fs::read_dir(base) else {
+    return;
+  };
+  let mut children: Vec<(PathBuf, String)> = Vec::new();
+
+  for entry in read.flatten() {
+    if cancel.load(Ordering::Relaxed) {
+      return;
+    }
+    let path = entry.path();
+    let Ok(metadata) = entry.metadata() else {
+      continue;
+    };
+    if !metadata.is_dir() || metadata_is_reparse_point(&metadata) {
+      continue;
+    }
+
+    let name = entry.file_name().to_string_lossy().to_string();
+    if (only_hidden && !is_hidden_directory(&name, &metadata))
+      || skip_large_directory_name(&name)
+      || overlaps_builtin_roots(&path, &collector.builtin_roots)
+    {
+      continue;
+    }
+
+    children.push((path, name));
+  }
+
+  let measured: Vec<(PathBuf, String, u64, u64, u64)> = children
+    .par_iter()
+    .filter_map(|(path, name)| {
+      if cancel.load(Ordering::Relaxed) {
+        return None;
+      }
+      let measured = measure_paths_with_cancel(path, true, Some(cancel));
+      if cancel.load(Ordering::Relaxed) || measured.bytes < min_bytes {
+        return None;
+      }
+      Some((
+        path.clone(),
+        name.clone(),
+        measured.bytes,
+        measured.file_count,
+        measured.newest_modified_at,
+      ))
+    })
+    .collect();
+
+  for (path, name, bytes, file_count, modified_at) in measured {
+    if cancel.load(Ordering::Relaxed) {
+      return;
+    }
+    let display_name = if label.is_empty() {
+      name
+    } else {
+      format!("{label} / {name}")
+    };
+    collector.push(
+      &path,
+      display_name,
+      "folder",
+      "大目录",
+      bytes,
+      file_count,
+      modified_at,
+      None,
+    );
+  }
+}
+
+fn finish_candidates(
+  cache: Vec<AiCandidate>,
+  large_directories: Vec<AiCandidate>,
+  files: Vec<AiCandidate>,
+) -> Vec<AiCandidate> {
   let mut cache = dedupe_candidates(cache);
   cache.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   cache.truncate(CACHE_CANDIDATE_LIMIT);
+
+  let mut large_directories = dedupe_candidates(large_directories);
+  large_directories.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  large_directories.truncate(LARGE_DIR_CANDIDATE_LIMIT);
 
   let mut files = dedupe_candidates(files);
   files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   files.truncate(FILE_CANDIDATE_LIMIT);
 
   let mut combined = cache;
+  combined.extend(large_directories);
   combined.extend(files);
   let mut combined = dedupe_candidates(combined);
   combined.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
@@ -385,8 +528,9 @@ fn dedupe_candidates(candidates: Vec<AiCandidate>) -> Vec<AiCandidate> {
     .collect()
 }
 
-/// 从 AppData 中寻找长期未变化的大缓存/日志，以及 Downloads/Desktop 中
-/// 较大的旧安装包、压缩包和镜像。只读取元数据，不读取文件内容。
+/// 从 AppData 中寻找长期未变化的大缓存/日志、用户目录和 AppData 下的
+/// 未分类大目录，以及 Downloads/Desktop 中较大的旧安装包、压缩包和镜像。
+/// 只读取元数据，不读取文件内容。
 pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, String> {
   if cancel.load(Ordering::Relaxed) {
     return Err("SCAN_CANCELLED".into());
@@ -401,6 +545,36 @@ pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, Str
     .flat_map_iter(|base| {
       let mut collector = CandidateCollector::new();
       collect_cache_candidates(base, &mut collector, cancel);
+      collector.candidates
+    })
+    .collect();
+
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
+  }
+
+  let mut large_dir_bases: Vec<(PathBuf, &str, bool)> = Vec::new();
+  if let Some(base) = env_path("LOCALAPPDATA") {
+    large_dir_bases.push((base, "Local", false));
+  }
+  if let Some(base) = env_path("APPDATA") {
+    large_dir_bases.push((base, "Roaming", false));
+  }
+  if let Some(base) = env_path("USERPROFILE") {
+    large_dir_bases.push((base, "用户目录", true));
+  }
+  let large_dir_candidates: Vec<AiCandidate> = large_dir_bases
+    .par_iter()
+    .flat_map_iter(|(base, label, only_hidden)| {
+      let mut collector = CandidateCollector::new();
+      collect_large_directory_candidates(
+        base,
+        label,
+        *only_hidden,
+        LARGE_DIR_MIN_BYTES,
+        &mut collector,
+        cancel,
+      );
       collector.candidates
     })
     .collect();
@@ -430,7 +604,11 @@ pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, Str
     return Err("SCAN_CANCELLED".into());
   }
 
-  Ok(finish_candidates(cache_candidates, file_candidates))
+  Ok(finish_candidates(
+    cache_candidates,
+    large_dir_candidates,
+    file_candidates,
+  ))
 }
 
 pub fn candidate_ids(store: &CandidateStore, ids: &[String]) -> Result<Vec<AiCandidate>, String> {
@@ -693,6 +871,64 @@ mod tests {
     assert_eq!(result.file_count, 1);
     assert_eq!(result.failed_count, 0);
     assert!(store.find(&["cand-test".to_string()]).is_empty());
+  }
+
+  #[test]
+  fn large_directory_scan_adds_unclassified_large_folders() {
+    let base = test_temp_path("large-directory-base");
+    let folder = base.join("mystery-folder");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("data.bin"), b"x").unwrap();
+    fs::create_dir_all(base.join("Programs")).unwrap();
+    fs::write(base.join("Programs").join("app.exe"), b"x").unwrap();
+    fs::create_dir_all(base.join("AppData")).unwrap();
+    fs::write(base.join("AppData").join("data.bin"), b"x").unwrap();
+    fs::write(base.join("not-a-directory.bin"), b"x").unwrap();
+
+    let mut collector = CandidateCollector::new();
+    collector.builtin_roots.clear();
+    collect_large_directory_candidates(
+      &base,
+      "Local",
+      false,
+      1,
+      &mut collector,
+      &AtomicBool::new(false),
+    );
+
+    assert_eq!(collector.candidates.len(), 1);
+    let candidate = &collector.candidates[0];
+    assert_eq!(candidate.name, "Local / mystery-folder");
+    assert_eq!(candidate.source, "大目录");
+    assert_eq!(candidate.kind, "folder");
+    assert_eq!(candidate.size_bytes, 1);
+    assert_eq!(candidate.file_count, 1);
+
+    let _ = fs::remove_dir_all(base);
+  }
+
+  #[test]
+  fn large_directory_scan_can_limit_user_profile_to_hidden_folders() {
+    let base = test_temp_path("large-directory-hidden");
+    fs::create_dir_all(base.join(".cache")).unwrap();
+    fs::write(base.join(".cache").join("data.bin"), b"x").unwrap();
+    fs::create_dir_all(base.join("custom-workspace")).unwrap();
+    fs::write(base.join("custom-workspace").join("data.bin"), b"x").unwrap();
+
+    let mut collector = CandidateCollector::new();
+    collector.builtin_roots.clear();
+    collect_large_directory_candidates(
+      &base,
+      "用户目录",
+      true,
+      1,
+      &mut collector,
+      &AtomicBool::new(false),
+    );
+
+    assert_eq!(collector.candidates.len(), 1);
+    assert_eq!(collector.candidates[0].name, "用户目录 / .cache");
+    let _ = fs::remove_dir_all(base);
   }
 
   #[cfg(windows)]

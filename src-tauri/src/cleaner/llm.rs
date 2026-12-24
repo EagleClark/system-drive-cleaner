@@ -7,15 +7,31 @@ use std::time::Duration;
 
 const CANDIDATES_PER_REQUEST: usize = 8;
 const MAX_OUTPUT_TOKENS: u32 = 4096;
+const PROTOCOL_OPENAI: &str = "openai";
+const PROTOCOL_OLLAMA: &str = "ollama";
 
 const SYSTEM_PROMPT: &str = include_str!("../../../shared/llm-system-prompt.txt");
 
-fn chat_url(endpoint: &str) -> Result<String, String> {
-  Ok(format!("{}/chat/completions", api_base(endpoint)?))
+fn protocol_name(config: &LlmConfig) -> Result<&'static str, String> {
+  match config.protocol.trim().to_lowercase().as_str() {
+    "" | "openai" | "openai-compatible" => Ok(PROTOCOL_OPENAI),
+    "ollama" => Ok(PROTOCOL_OLLAMA),
+    other => Err(format!("不支持的接口协议：{other}")),
+  }
 }
 
-fn models_url(endpoint: &str) -> Result<String, String> {
-  Ok(format!("{}/models", api_base(endpoint)?))
+fn chat_url(config: &LlmConfig) -> Result<String, String> {
+  match protocol_name(config)? {
+    PROTOCOL_OLLAMA => Ok(format!("{}/api/chat", ollama_base(&config.endpoint)?)),
+    _ => Ok(format!("{}/chat/completions", api_base(&config.endpoint)?)),
+  }
+}
+
+fn models_url(config: &LlmConfig) -> Result<String, String> {
+  match protocol_name(config)? {
+    PROTOCOL_OLLAMA => Ok(format!("{}/api/tags", ollama_base(&config.endpoint)?)),
+    _ => Ok(format!("{}/models", api_base(&config.endpoint)?)),
+  }
 }
 
 fn api_base(endpoint: &str) -> Result<String, String> {
@@ -29,7 +45,7 @@ fn api_base(endpoint: &str) -> Result<String, String> {
     return Err("LLM 接口地址必须以 https:// 或 http:// 开头。".into());
   }
 
-  for suffix in ["/chat/completions", "/models"] {
+  for suffix in ["/chat/completions", "/models", "/api/chat", "/api/tags"] {
     if let Some(base) = endpoint.strip_suffix(suffix) {
       endpoint = base.trim_end_matches('/');
       break;
@@ -37,6 +53,17 @@ fn api_base(endpoint: &str) -> Result<String, String> {
   }
 
   Ok(endpoint.to_string())
+}
+
+fn ollama_base(endpoint: &str) -> Result<String, String> {
+  let mut base = api_base(endpoint)?;
+  for suffix in ["/v1", "/api"] {
+    if let Some(stripped) = base.strip_suffix(suffix) {
+      base = stripped.trim_end_matches('/').to_string();
+      break;
+    }
+  }
+  Ok(base)
 }
 
 fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String> {
@@ -79,6 +106,7 @@ async fn response_error(response: reqwest::Response) -> String {
       value
         .pointer("/error/message")
         .and_then(Value::as_str)
+        .or_else(|| value.get("error").and_then(Value::as_str))
         .map(str::to_string)
     })
     .unwrap_or_else(|| body.chars().take(300).collect());
@@ -91,7 +119,9 @@ async fn response_error(response: reqwest::Response) -> String {
 }
 
 fn message_content(value: &Value) -> Option<&str> {
-  let content = value.pointer("/choices/0/message/content")?;
+  let content = value
+    .pointer("/choices/0/message/content")
+    .or_else(|| value.pointer("/message/content"))?;
 
   if let Some(text) = content.as_str() {
     return Some(text);
@@ -388,14 +418,33 @@ async fn request_completion(
   url: &str,
   config: &LlmConfig,
   messages: Vec<Value>,
+  max_tokens: u32,
+  json_output: bool,
 ) -> Result<String, String> {
-  let body = json!({
-    "model": config.model.trim(),
-    "messages": messages,
-    "temperature": 0.1,
-    "stream": false,
-    "max_tokens": MAX_OUTPUT_TOKENS
-  });
+  let protocol = protocol_name(config)?;
+  let body = if protocol == PROTOCOL_OLLAMA {
+    let mut body = json!({
+      "model": config.model.trim(),
+      "messages": messages,
+      "stream": false,
+      "options": {
+        "temperature": 0.1,
+        "num_predict": max_tokens
+      }
+    });
+    if json_output {
+      body["format"] = Value::String("json".into());
+    }
+    body
+  } else {
+    json!({
+      "model": config.model.trim(),
+      "messages": messages,
+      "temperature": 0.1,
+      "stream": false,
+      "max_tokens": max_tokens
+    })
+  };
 
   let response = request_headers(client.post(url).json(&body), config)
     .send()
@@ -427,7 +476,15 @@ async fn analyze_chunk(
   });
   let system = json!({ "role": "system", "content": SYSTEM_PROMPT });
   let user = json!({ "role": "user", "content": payload.to_string() });
-  let content = request_completion(client, url, config, vec![system.clone(), user.clone()]).await?;
+  let content = request_completion(
+    client,
+    url,
+    config,
+    vec![system.clone(), user.clone()],
+    MAX_OUTPUT_TOKENS,
+    true,
+  )
+  .await?;
 
   match parse_verdicts(&content, candidates) {
     Ok(verdicts) => Ok(verdicts),
@@ -446,7 +503,8 @@ async fn analyze_chunk(
           json!({ "role": "user", "content": correction }),
         ]
       };
-      let content = request_completion(client, url, config, messages).await?;
+      let content =
+        request_completion(client, url, config, messages, MAX_OUTPUT_TOKENS, true).await?;
       parse_verdicts(&content, candidates)
         .map_err(|second_error| format!("{first_error}（已自动重试；{second_error}）"))
     }
@@ -465,7 +523,7 @@ pub async fn analyze(
     return Err("请先填写模型名称。".into());
   }
 
-  let url = chat_url(&config.endpoint)?;
+  let url = chat_url(config)?;
   let client = build_client(config, Duration::from_secs(120))?;
   let mut by_id: HashMap<String, AiVerdict> = HashMap::new();
 
@@ -532,7 +590,7 @@ fn parse_models(value: &Value) -> Vec<String> {
 }
 
 pub async fn fetch_models(config: &LlmConfig) -> Result<Vec<String>, String> {
-  let url = models_url(&config.endpoint)?;
+  let url = models_url(config)?;
   let client = build_client(config, Duration::from_secs(30))?;
   let response = request_headers(client.get(&url), config)
     .send()
@@ -561,31 +619,17 @@ pub async fn test_connection(config: &LlmConfig) -> Result<String, String> {
     return Err("请先填写模型名称。".into());
   }
 
-  let url = chat_url(&config.endpoint)?;
+  let url = chat_url(config)?;
   let client = build_client(config, Duration::from_secs(30))?;
-  let body = json!({
-    "model": config.model.trim(),
-    "messages": [
-      { "role": "user", "content": "只回复 OK" }
-    ],
-    "temperature": 0.0,
-    "max_tokens": 8
-  });
-
-  let response = request_headers(client.post(&url).json(&body), config)
-    .send()
-    .await
-    .map_err(|error| format!("无法连接 LLM 接口：{error}"))?;
-
-  if !response.status().is_success() {
-    return Err(response_error(response).await);
-  }
-
-  let value: Value = response
-    .json()
-    .await
-    .map_err(|error| format!("LLM 返回的不是有效 JSON：{error}"))?;
-  let content = message_content(&value).unwrap_or("OK");
+  let content = request_completion(
+    &client,
+    &url,
+    config,
+    vec![json!({ "role": "user", "content": "只回复 OK" })],
+    8,
+    false,
+  )
+  .await?;
 
   Ok(format!(
     "连接成功：{}",
@@ -617,23 +661,53 @@ mod tests {
 
   #[test]
   fn endpoint_is_normalized() {
+    let openai_config = |endpoint: &str| LlmConfig {
+      protocol: "openai".into(),
+      endpoint: endpoint.into(),
+      model: "mock-model".into(),
+      api_key: "test-key".into(),
+      proxy: None,
+    };
+    let ollama_config = |endpoint: &str| LlmConfig {
+      protocol: "ollama".into(),
+      endpoint: endpoint.into(),
+      model: "qwen2.5:7b".into(),
+      api_key: String::new(),
+      proxy: None,
+    };
+
     assert_eq!(
-      chat_url("https://api.deepseek.com/v1/").unwrap(),
+      chat_url(&openai_config("https://api.deepseek.com/v1/")).unwrap(),
       "https://api.deepseek.com/v1/chat/completions"
     );
     assert_eq!(
-      chat_url("https://example.com/v1/chat/completions").unwrap(),
+      chat_url(&openai_config("https://example.com/v1/chat/completions")).unwrap(),
       "https://example.com/v1/chat/completions"
     );
     assert_eq!(
-      models_url("https://api.deepseek.com/v1/chat/completions").unwrap(),
+      models_url(&openai_config(
+        "https://api.deepseek.com/v1/chat/completions"
+      ))
+      .unwrap(),
       "https://api.deepseek.com/v1/models"
     );
     assert_eq!(
-      models_url("https://api.deepseek.com/v1/models").unwrap(),
+      models_url(&openai_config("https://api.deepseek.com/v1/models")).unwrap(),
       "https://api.deepseek.com/v1/models"
     );
-    assert!(chat_url("ftp://example.com").is_err());
+    assert_eq!(
+      chat_url(&ollama_config("http://localhost:11434")).unwrap(),
+      "http://localhost:11434/api/chat"
+    );
+    assert_eq!(
+      models_url(&ollama_config("http://localhost:11434/api")).unwrap(),
+      "http://localhost:11434/api/tags"
+    );
+    assert_eq!(
+      chat_url(&ollama_config("http://localhost:11434/v1")).unwrap(),
+      "http://localhost:11434/api/chat"
+    );
+    assert!(chat_url(&openai_config("ftp://example.com")).is_err());
   }
 
   #[test]
@@ -787,6 +861,7 @@ This note is not JSON: {}"#;
     });
 
     let config = LlmConfig {
+      protocol: "openai".into(),
       endpoint: format!("http://{address}/v1"),
       model: "mock-model".into(),
       api_key: "test-key".into(),
@@ -864,6 +939,7 @@ This note is not JSON: {}"#;
     });
 
     let config = LlmConfig {
+      protocol: "openai".into(),
       endpoint: format!("http://{address}/v1"),
       model: "ignored-for-listing".into(),
       api_key: "test-key".into(),
@@ -900,6 +976,7 @@ This note is not JSON: {}"#;
     });
 
     let config = LlmConfig {
+      protocol: "openai".into(),
       endpoint: format!("http://{address}/v1"),
       model: "mock-model".into(),
       api_key: "test-key".into(),
@@ -937,6 +1014,7 @@ This note is not JSON: {}"#;
     });
 
     let config = LlmConfig {
+      protocol: "openai".into(),
       endpoint: format!("http://{address}/v1"),
       model: "mock-model".into(),
       api_key: "test-key".into(),
@@ -948,5 +1026,73 @@ This note is not JSON: {}"#;
     let verdicts = analyze(&config, &candidates).await.unwrap();
     server.join().unwrap();
     assert_eq!(verdicts.len(), 9);
+  }
+
+  #[tokio::test]
+  async fn fetches_ollama_native_model_list() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("GET /api/tags "));
+      write_response(
+        &mut stream,
+        &json!({
+          "models": [{ "name": "qwen2.5:7b" }, { "name": "llama3.1" }]
+        })
+        .to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "ollama".into(),
+      endpoint: format!("http://{address}"),
+      model: "qwen2.5:7b".into(),
+      api_key: String::new(),
+      proxy: None,
+    };
+    let models = fetch_models(&config).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(models, vec!["qwen2.5:7b", "llama3.1"]);
+  }
+
+  #[tokio::test]
+  async fn analyzes_against_ollama_native_endpoint() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let content = json!({
+      "results": [{
+        "id": "cand-1",
+        "verdict": "delete",
+        "confidence": 0.8,
+        "reason": "旧安装包",
+        "risk": "medium"
+      }]
+    })
+    .to_string();
+    let server = thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let request = read_request(&mut stream);
+      assert!(request.starts_with("POST /api/chat "));
+      assert!(request.contains("\"format\":\"json\""));
+      assert!(request.contains("\"stream\":false"));
+      write_response(
+        &mut stream,
+        &json!({ "message": { "content": content } }).to_string(),
+      );
+    });
+
+    let config = LlmConfig {
+      protocol: "ollama".into(),
+      endpoint: format!("http://{address}"),
+      model: "qwen2.5:7b".into(),
+      api_key: String::new(),
+      proxy: None,
+    };
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    server.join().unwrap();
+    assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0].verdict, "delete");
   }
 }

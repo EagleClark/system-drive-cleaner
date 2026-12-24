@@ -1,12 +1,12 @@
 # DriveTidy
 
-**面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 OpenAI 兼容 LLM，辅助判断那些“拿不准”的缓存与旧文件。
+**面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI 兼容或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.3.1**
+当前版本：**v0.4.0**
 
 ![DriveTidy 空间概览](docs/screenshots/overview.png)
 
-> 截图来自 Windows 桌面端 v0.3.0，扫描的是开发机的 C 盘；v0.3.1 只调整了清理确认区和回收站实现，主界面与扫描流程未变。不同机器上的扫描结果会不同。
+> 主界面截图来自 Windows 桌面端 v0.3.0，扫描的是开发机的 C 盘；v0.4.0 新增的模型选择与不处理清单见下方截图。不同机器上的扫描结果会不同。
 
 ## 为什么是 DriveTidy
 
@@ -51,24 +51,30 @@
 - 移入回收站时，用户目录下的一级子项较多的缓存 / 临时目录会先整体回收根目录，再重建目录并恢复原权限，避免逐个子项调用 Shell 回收站接口；不满足条件或整体回收失败时退回批量回收。
 - Rust 后端自动跳过符号链接 / 目录联接，并在删除前校验根路径，拒绝驱动器根目录、Windows、用户目录、Program Files、ProgramData 等关键路径。
 
-![v0.3.1 清理确认区的必填提示](docs/screenshots/confirm-required.png)
+![清理确认区的必填提示](docs/screenshots/confirm-required.png)
 
 ### AI 研判
 
-- **候选是本地预筛，不是模型结果。** 没有调用模型之前，候选列表由下面的大小、年龄规则在本地筛选；`AI 研判`页面会明确标注这一点。
+- **候选是本地预筛，不是模型结果。** 没有调用模型之前，候选列表由下面的大小、名称、年龄规则在本地筛选；`AI 研判`页面会明确标注这一点。
 - **模型只判断候选元数据。** AI 研判不会重新扫描磁盘，也不会读取文件内容；它只对已有候选给出清理 / 保留 / 待确认建议。
 - **模型未配置时不开启 AI 研判。** 端点、模型或远程服务所需 API Key 不完整，或者在设置里关闭 AI 研判时，候选查找和模型分析都不会运行。
 - 自动寻找“拿不准”的候选：
   - 位于 AppData 中、超过 24 MB 且 30 天内没有内容变化的缓存 / 日志目录；
+  - 用户目录和 AppData 中超过 512 MB 的未分类大目录。个人目录、程序安装目录、受保护路径和已由清理规则覆盖的目录会被跳过；这类候选标注为“大目录”，需要更保守地判断；
   - Downloads / Desktop 中超过 50 MB、至少 14 天未修改的旧安装包、压缩包、映像、日志与转储文件。
-- 支持任意 OpenAI 兼容的 `/chat/completions` 接口，例如 DeepSeek、OpenAI 兼容服务与本地 Ollama。
+- 支持 OpenAI 兼容协议（`/chat/completions`、`/models`）和 Ollama 原生协议（`/api/chat`、`/api/tags`）。
 - 模型返回“建议清理 / 建议保留 / 需要确认”、置信度、中文理由与风险等级。
 - **不会自动勾选、不会自动删除。** 只提供“勾选 AI 建议清理项”的显式按钮，最终仍需二次确认。
 - 可配置接口地址、模型名称、API Key 与可选网络代理，并支持测试连接。
-- 配置页可以通过 OpenAI 兼容的 `GET /models` 获取模型列表并选择模型，也保留手动填写自定义模型 ID。
+- 配置页可选择接口协议；获取模型列表后会弹出勾选项，只把勾选的模型放进下拉列表。模型列表保存在本机，仍可手动输入自定义模型 ID。
+- 每个候选都可以标记为“不处理”，之后重新查找候选也不会再出现；AI 研判页面右上角的“不处理清单”可以查看、单项恢复或全部恢复。
 - 候选列表只对当前应用进程有效；重启应用后可以只重新查找 AI 候选，不必重新扫描全部清理建议。
 - 每批最多向模型发送 8 个候选，避免长候选列表被截断；兼容 Markdown 包裹、前后说明、常见字段别名与中文结论，JSON 解析失败时会自动重试一次。
 - AI 候选移入回收站时复用扫描得到的体积与文件数，并批量提交回收；需要时再逐项回退，避免清理前再次完整遍历候选目录。
+
+![获取模型列表后勾选要保留的模型](docs/screenshots/model-picker.png)
+
+![手动标记的不处理清单](docs/screenshots/ignored-candidates.png)
 
 ### AI 研判提示词
 
@@ -81,6 +87,8 @@
 - delete：几乎可以确定可以删除、并且可以重新生成或重新获取，例如应用缓存、旧日志、旧崩溃转储、旧安装包。
 - keep：应当保留，例如个人文档、项目源码、配置、许可证、密码/密钥、备份、游戏存档，或仍在活跃使用的应用数据。
 - review：信息不足或存在歧义，需要用户自己打开位置确认。
+
+来源标注为“大目录”的候选，只是未能明确归类的较大目录，可能包含应用数据、个人文件或开发工具。除非路径和名称明确指向可重建的缓存、临时或日志，否则优先给出 keep 或 review；不要只因为体积大或很久未修改就建议删除。
 
 风险等级 risk 表示删除后果的严重程度：low、medium、high。
 confidence 是 0 到 1 的数字。reason 用中文一句话说明理由，不超过 80 个汉字。
@@ -102,6 +110,9 @@ confidence 是 0 到 1 的数字。reason 用中文一句话说明理由，不�
 - AI 研判可独立关闭；关闭后不会向任何模型服务发送数据。
 - API Key 只保存在当前设备的 WebView 本地存储（localStorage）中，不会发送给 DriveTidy 的任何服务器。
 - 实际发送给 LLM 的内容：文件名、路径（其中的用户名替换为 `%USERPROFILE%`）、大小、修改时间、文件数量、来源与扩展名。**不会读取或上传文件内容。**
+- 模型列表与“不处理清单”也保存在本机 localStorage 中；清理记录仍写入本机数据目录。
+
+![AI 连接与协议设置](docs/screenshots/settings-ai.png)
 
 ![DriveTidy 浅色主题](docs/screenshots/light.png)
 
@@ -145,6 +156,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
 - 在开发机上对同一批 C 盘数据（约 24.8 万个文件）做完整扫描，v0.1.1 约需 **18.6 秒**；v0.2.0 的扫描核心耗时降至约 **0.8–0.9 秒**。
 - 对包含 1,500 个文件、约 188 MB 的受控测试缓存目录执行永久删除，约 **0.27 秒** 完成。
 - v0.3.1 起，用户目录下的 Contents 缓存会按根目录整体移入回收站一次，再重建目录并恢复原 DACL；测试用 70 个直接子项验证为单个回收站项目，耗时约几十毫秒。AI 候选回收复用扫描得到的体积与文件数，并批量提交。
+- 在开发机上，扩展大目录候选后的一次 AI 候选扫描找到 40 项（20 个缓存候选 + 20 个大目录候选），耗时约 **1.5 秒**。
 - 实际耗时会随 CPU 核心数、磁盘状态、杀毒软件与文件占用情况变化。
 
 ## 技术栈
@@ -152,7 +164,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
 - **桌面端**：Tauri 2.13.1（Rust）
 - **前端**：Next.js 16.5.3（静态导出）、React 19.3.1、Ant Design 6.7.4、Tailwind CSS 4.3.5、Zustand 5.1.0
 - **扫描与清理**：Rust 标准库遍历、Rayon 并行任务、`trash` 回收站集成、`glob` 路径展开、`windows-sys` 系统 API
-- **LLM 请求**：`reqwest` + rustls（OpenAI 兼容协议，支持 HTTP 代理）
+- **LLM 请求**：`reqwest` + rustls（OpenAI 兼容 / Ollama 原生协议，支持 HTTP 代理）
 - **构建 / 质量**：TypeScript 6.0.3、ESLint 10.17.0、Vitest 5.1.2、Playwright 1.66.1、Rust 内置测试
 
 ## 实现架构
@@ -162,7 +174,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
   - `scan_job.rs`：后台扫描任务管理器、逐项清单、取消与状态快照；
   - `clean.rs`：安全校验、永久删除、移入回收站、空回收站、部分失败统计；
   - `candidates.rs`：AI 候选项发现、登记、安全清理；
-  - `llm.rs`：提示词、OpenAI 兼容请求、模型列表获取、分批研判、JSON 解析与自动重试；
+  - `llm.rs`：提示词、OpenAI 兼容 / Ollama 原生请求、模型列表获取、分批研判、JSON 解析与自动重试；
   - `rules.rs` / `history.rs` / `platform.rs` / `types.rs`：规则加载、历史记录、Windows API 与数据类型；
   - Tauri 命令负责启动后台扫描、读取任务状态、取消扫描与路径定位；清理结果写入本机历史。
 - **共享规则**（`shared/cleanup-rules.json`）：同一份数据同时驱动 Rust 扫描器与 TypeScript 展示层，避免两端规则分叉。
@@ -172,7 +184,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
 - **性能**：25 个规则任务与 AI 候选查找并行；目录枚举复用 Windows 目录项元数据，避免重复读取；候选路径使用不访问文件系统的快速规范化；删除普通文件按目录深度并行执行。
 - **可靠性**：静态页面之间的导航使用整页跳转，避免 Tauri WebView2 中客户端路由偶发无法提交的问题；页面跳转通过后台扫描状态与本机缓存恢复。
 - **浏览器演示模式**（`app/lib/demo`）：`pnpm dev` / `pnpm start` 在普通浏览器中提供示例数据，用于界面预览和 E2E 测试；不会读取或修改本机文件。桌面端始终使用 Rust 真实扫描。
-- **测试**（`tests/`）：Vitest 单元 / 集成测试覆盖格式化、规则、LLM 配置、演示扫描任务、扫描清单与页面流程；Playwright E2E 覆盖导航、主题、布局、扫描清单、清理确认与 AI 研判流程。
+- **测试**（`tests/`）：Vitest 单元 / 集成测试覆盖格式化、规则、LLM 配置、模型列表、忽略清单、演示扫描任务、扫描清单与页面流程；Playwright E2E 覆盖导航、主题、布局、扫描清单、清理确认、模型选择与 AI 研判流程。
 
 ## 开发
 
@@ -224,9 +236,9 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 
 当前基线：
 
-- Vitest：33 项通过；
-- Playwright：9 项通过；
-- Rust：43 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
+- Vitest：34 项通过；
+- Playwright：10 项通过；
+- Rust：47 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
 ## 构建与发布
 
@@ -239,7 +251,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/DriveTidy_0.3.1_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DriveTidy_0.4.0_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -247,8 +259,8 @@ src-tauri/target/release/bundle/nsis/DriveTidy_0.3.1_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 ## 已知限制
@@ -265,10 +277,13 @@ git push origin v0.3.1
 - 后台扫描任务只存在于当前应用进程；退出应用会结束未完成的扫描。逐项扫描清单不会跨进程恢复，但最后一次完整扫描结果仍保存在本机。
 - AI 研判只有在接口、模型、远程服务所需 API Key 完整且在设置中开启时才会运行；未配置时不会查找 AI 候选。
 - 模型返回 JSON 的格式仍取决于具体模型；应用会分批请求、兼容常见格式并在解析失败时自动重试，但不保证所有模型始终稳定输出。
+- AI 大目录候选只在当前用户目录与 AppData 内查找；Windows、Program Files、ProgramData 等系统目录不会进入 AI 候选，仍由清理规则或手工处理。
+- 当前支持的接口协议为 OpenAI 兼容与 Ollama 原生；其他协议需要自行提供兼容网关。
+- 大目录候选可能包含应用数据、个人文件或开发工具；应用会给出“大目录”标识，清理前必须逐项确认。
 
 ## 隐私
 
-DriveTidy 没有账号系统、遥测或 DriveTidy 自营服务器。清理记录、扫描结果与 LLM 配置均保存在本机：
+DriveTidy 没有账号系统、遥测或 DriveTidy 自营服务器。清理记录、扫描结果、LLM 配置、模型列表与“不处理清单”均保存在本机：
 
 ```text
 %LOCALAPPDATA%\DriveTidy\history.json
@@ -279,7 +294,15 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 路径中的当前用户目录前缀替换为 `%USERPROFILE%`；
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
-- 获取模型列表只请求接口的 `/models`，不会上传任何本机文件数据。
+- 获取模型列表只请求 OpenAI 兼容接口的 `/models` 或 Ollama 的 `/api/tags`，不会上传任何本机文件数据。
+
+## v0.4.0 更新摘要
+
+1. **候选不处理清单**：每个 AI 候选都可以标记“不处理”，重新查找候选后仍保持隐藏；AI 研判页面右上角可管理清单、逐项恢复或全部恢复。
+2. **模型列表勾选与持久化**：获取模型列表后先勾选要保留的模型，再保存到下拉列表；模型列表保存在本机，仍可手动输入模型 ID。
+3. **协议选择与设置简化**：设置页新增 OpenAI 兼容 / Ollama 原生协议选择，移除“常用接口”预设按钮，并让模型选择器显示明确的下拉箭头。
+4. **扩大 AI 候选范围**：除 AppData 缓存与旧的较大安装包外，新增当前用户目录和 AppData 中的未分类大目录候选（默认 512 MB 以上，跳过个人目录、程序安装目录和规则已覆盖的路径）；这类候选标注为“大目录”，提示词要求模型保守判断。
+5. **提示词同步**：系统提示词补充大目录的保守判断规则。
 
 ## v0.3.1 更新摘要
 

@@ -59,6 +59,7 @@ interface CleanupState {
   appInfo: AppInfo | null;
   report: ScanReport | null;
   candidates: AiCandidate[];
+  ignoredCandidates: AiCandidate[];
   verdicts: Record<string, AiVerdict>;
   candidatesLoaded: boolean;
   selectedRuleIds: string[];
@@ -81,6 +82,9 @@ interface CleanupState {
   toggleCandidate: (candidateId: string) => void;
   setCandidateSelection: (candidateIds: string[]) => void;
   clearCandidateSelection: () => void;
+  ignoreCandidate: (candidateId: string) => void;
+  unignoreCandidate: (candidateId: string) => void;
+  restoreAllIgnoredCandidates: () => void;
   analyzeAll: (config: LlmConfig) => Promise<AiVerdict[] | null>;
   cleanRules: (mode: CleanTransport) => Promise<CleanResult>;
   cleanCandidates: (mode: CleanTransport) => Promise<CleanResult>;
@@ -91,6 +95,7 @@ interface CleanupState {
 let bootstrapPromise: Promise<void> | null = null;
 let cancelRequested = false;
 let scanPollGeneration = 0;
+const IGNORED_CANDIDATES_KEY = 'drivetidy-ignored-candidates';
 
 const DATA_RESET = {
   ready: false,
@@ -108,6 +113,7 @@ const DATA_RESET = {
   appInfo: null,
   report: null,
   candidates: [],
+  ignoredCandidates: [],
   verdicts: {},
   candidatesLoaded: false,
   selectedRuleIds: [],
@@ -140,6 +146,98 @@ function persistCandidates(
   if (appInfo) {
     writeCandidateCache(candidates, verdicts, appInfo.version, appInfo.sessionId);
   }
+}
+
+function normalizeIgnoredCandidates(value: unknown): AiCandidate[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const result: AiCandidate[] = [];
+
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+
+    const candidate = raw as Partial<AiCandidate>;
+    if (
+      typeof candidate.id !== 'string' ||
+      typeof candidate.path !== 'string' ||
+      seen.has(candidate.id)
+    ) {
+      continue;
+    }
+
+    seen.add(candidate.id);
+    result.push({
+      id: candidate.id,
+      name:
+        typeof candidate.name === 'string' ? candidate.name : candidate.path,
+      path: candidate.path,
+      kind: candidate.kind === 'file' ? 'file' : 'folder',
+      source:
+        typeof candidate.source === 'string' ? candidate.source : '手动忽略',
+      sizeBytes:
+        typeof candidate.sizeBytes === 'number' ? candidate.sizeBytes : 0,
+      fileCount:
+        typeof candidate.fileCount === 'number' ? candidate.fileCount : 0,
+      modifiedAt:
+        typeof candidate.modifiedAt === 'number' ? candidate.modifiedAt : 0,
+      ageDays: typeof candidate.ageDays === 'number' ? candidate.ageDays : 0,
+      extension:
+        typeof candidate.extension === 'string' ? candidate.extension : null,
+    });
+  }
+
+  return result;
+}
+
+function readIgnoredCandidates(): AiCandidate[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  try {
+    const raw = window.localStorage.getItem(IGNORED_CANDIDATES_KEY);
+    if (!raw) {
+      return [];
+    }
+    return normalizeIgnoredCandidates(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeIgnoredCandidates(candidates: AiCandidate[]) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(IGNORED_CANDIDATES_KEY, JSON.stringify(candidates));
+  } catch {
+    // 本地存储不可用时仍保留当前会话的忽略状态。
+  }
+}
+
+function splitIgnoredCandidates(
+  candidates: AiCandidate[],
+  ignored: AiCandidate[],
+): { visible: AiCandidate[]; ignored: AiCandidate[] } {
+  const ignoredById = new Map(ignored.map((candidate) => [candidate.id, candidate]));
+  const visible: AiCandidate[] = [];
+
+  for (const candidate of candidates) {
+    if (ignoredById.has(candidate.id)) {
+      ignoredById.set(candidate.id, candidate);
+    } else {
+      visible.push(candidate);
+    }
+  }
+
+  return { visible, ignored: Array.from(ignoredById.values()) };
 }
 
 function applyRuleCleanResult(report: ScanReport, result: CleanResult): ScanReport {
@@ -219,11 +317,14 @@ function applyScanSnapshot(
     }
 
     if (snapshot.mode !== 'rules' && snapshot.candidates) {
-      const available = new Set(
-        snapshot.candidates.map((candidate) => candidate.id),
-      );
       const verdicts = options.preserveVerdicts ? current.verdicts : {};
-      next.candidates = snapshot.candidates;
+      const split = splitIgnoredCandidates(
+        snapshot.candidates,
+        current.ignoredCandidates,
+      );
+      const available = new Set(split.visible.map((candidate) => candidate.id));
+      next.candidates = split.visible;
+      next.ignoredCandidates = split.ignored;
       next.candidatesLoaded = true;
       next.selectedCandidateIds = [];
       next.verdicts = Object.fromEntries(
@@ -251,6 +352,7 @@ function applyScanSnapshot(
     }
     if (snapshot.mode !== 'rules' && snapshot.candidates) {
       persistCandidates(state.appInfo, state.candidates, state.verdicts);
+      writeIgnoredCandidates(state.ignoredCandidates);
     }
     void apiGetDriveInfo()
       .then((drive) => {
@@ -349,6 +451,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           ? { ...cached.report, isAdmin: drive.isAdmin }
           : null;
         let candidates = cachedCandidates?.candidates ?? [];
+        let ignoredCandidates = readIgnoredCandidates();
         let verdicts = cachedCandidates?.verdicts ?? {};
         let candidatesLoaded = Boolean(cachedCandidates);
 
@@ -361,10 +464,6 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           if (scanState.candidates) {
             candidates = scanState.candidates;
             candidatesLoaded = true;
-            const available = new Set(candidates.map((candidate) => candidate.id));
-            verdicts = Object.fromEntries(
-              Object.entries(verdicts).filter(([id]) => available.has(id)),
-            );
           }
         } else if (scanState.status === 'running') {
           if (!report && scanState.report) {
@@ -376,12 +475,22 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           }
         }
 
+        const split = splitIgnoredCandidates(candidates, ignoredCandidates);
+        candidates = split.visible;
+        ignoredCandidates = split.ignored;
+        const visibleIds = new Set(candidates.map((candidate) => candidate.id));
+        verdicts = Object.fromEntries(
+          Object.entries(verdicts).filter(([id]) => visibleIds.has(id)),
+        );
+        writeIgnoredCandidates(ignoredCandidates);
+
         set({
           appInfo,
           drive,
           history,
           report,
           candidates,
+          ignoredCandidates,
           verdicts,
           candidatesLoaded,
           selectedRuleIds: report ? defaultSelectedRuleIds(report) : [],
@@ -547,6 +656,71 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     });
   },
   clearCandidateSelection: () => set({ selectedCandidateIds: [] }),
+  ignoreCandidate: (candidateId) => {
+    const state = get();
+    const candidate = state.candidates.find((item) => item.id === candidateId);
+    if (!candidate) {
+      return;
+    }
+
+    const candidates = state.candidates.filter((item) => item.id !== candidateId);
+    const ignoredCandidates = state.ignoredCandidates.some(
+      (item) => item.id === candidateId,
+    )
+      ? state.ignoredCandidates.map((item) =>
+          item.id === candidateId ? candidate : item,
+        )
+      : [...state.ignoredCandidates, candidate];
+    const verdicts = { ...state.verdicts };
+    delete verdicts[candidateId];
+    const selectedCandidateIds = state.selectedCandidateIds.filter(
+      (id) => id !== candidateId,
+    );
+
+    set({ candidates, ignoredCandidates, verdicts, selectedCandidateIds });
+    writeIgnoredCandidates(ignoredCandidates);
+    persistCandidates(state.appInfo, candidates, verdicts);
+  },
+  unignoreCandidate: (candidateId) => {
+    const state = get();
+    const candidate = state.ignoredCandidates.find(
+      (item) => item.id === candidateId,
+    );
+    if (!candidate) {
+      return;
+    }
+
+    const ignoredCandidates = state.ignoredCandidates.filter(
+      (item) => item.id !== candidateId,
+    );
+    const candidates = state.candidates.some((item) => item.id === candidateId)
+      ? state.candidates
+      : [...state.candidates, candidate].sort(
+          (left, right) => right.sizeBytes - left.sizeBytes,
+        );
+
+    set({ candidates, ignoredCandidates });
+    writeIgnoredCandidates(ignoredCandidates);
+    persistCandidates(state.appInfo, candidates, state.verdicts);
+  },
+  restoreAllIgnoredCandidates: () => {
+    const state = get();
+    if (state.ignoredCandidates.length === 0) {
+      return;
+    }
+
+    const byId = new Map<string, AiCandidate>();
+    for (const candidate of [...state.candidates, ...state.ignoredCandidates]) {
+      byId.set(candidate.id, candidate);
+    }
+    const candidates = Array.from(byId.values()).sort(
+      (left, right) => right.sizeBytes - left.sizeBytes,
+    );
+
+    set({ candidates, ignoredCandidates: [] });
+    writeIgnoredCandidates([]);
+    persistCandidates(state.appInfo, candidates, state.verdicts);
+  },
   analyzeAll: async (config) => {
     if (get().analyzing) {
       return null;
@@ -698,5 +872,6 @@ export function resetCleanupStore() {
   cancelRequested = false;
   scanPollGeneration += 1;
   clearScanCaches();
+  writeIgnoredCandidates([]);
   useCleanup.setState(DATA_RESET);
 }

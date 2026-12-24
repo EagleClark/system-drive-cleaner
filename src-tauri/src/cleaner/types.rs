@@ -173,11 +173,17 @@ pub struct AiVerdict {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmConfig {
+  #[serde(default = "default_llm_protocol")]
+  pub protocol: String,
   pub endpoint: String,
   pub model: String,
   pub api_key: String,
   #[serde(default)]
   pub proxy: Option<String>,
+}
+
+fn default_llm_protocol() -> String {
+  "openai".into()
 }
 
 #[derive(Debug, Clone, Serialize)]

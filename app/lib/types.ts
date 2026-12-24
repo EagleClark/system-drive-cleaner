@@ -152,7 +152,10 @@ export interface AiVerdict {
   risk: 'low' | 'medium' | 'high';
 }
 
+export type LlmProtocol = 'openai' | 'ollama';
+
 export interface LlmConfig {
+  protocol: LlmProtocol;
   endpoint: string;
   model: string;
   apiKey: string;

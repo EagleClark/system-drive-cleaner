@@ -229,13 +229,42 @@ test.describe('扫描任务', () => {
 });
 
 test.describe('AI 研判', () => {
+  test('可以切换接口协议并移除常用接口预设', async ({ page }) => {
+    await page.goto('/settings');
+    await waitForScan(page);
+    await expect(page.getByText('常用接口')).toHaveCount(0);
+
+    await page.getByTestId('llm-protocol').click();
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'Ollama 原生' })
+      .click();
+    await expect(page.locator('#llm-endpoint')).toHaveValue('http://localhost:11434');
+    await expect(page.locator('#llm-model')).toHaveValue('');
+
+    await page.getByTestId('llm-protocol').click();
+    await page
+      .locator('.ant-select-item-option-content')
+      .filter({ hasText: 'OpenAI 兼容' })
+      .click();
+    await expect(page.locator('#llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
+    await expect(page.locator('#llm-model')).toHaveValue('deepseek-chat');
+  });
+
   test('填写 Key 后可以分析候选并按确认流程清理', async ({ page }) => {
     await page.goto('/settings');
     await waitForScan(page);
     await expect(page.getByTestId('llm-test-button')).toBeDisabled();
+    await expect(page.getByTestId('llm-protocol')).toBeVisible();
 
     await page.getByTestId('llm-fetch-models').click();
-    await expect(page.getByText(/已获取 4 个模型/)).toBeVisible();
+    await expect(page.getByTestId('llm-model-picker')).toBeVisible();
+    await expect(page.getByText('全选（4）')).toBeVisible();
+    await page.getByText('deepseek-reasoner', { exact: true }).click();
+    await page.getByTestId('llm-save-models').click();
+    await expect(page.getByText(/已把 2 个模型加入列表/)).toBeVisible();
+    await expect(page.getByTestId('llm-model-picker')).toBeHidden();
+    await expect(page.getByTestId('llm-model-arrow')).toBeVisible();
     await page.locator('#llm-model').click();
     await page
       .locator('.ant-select-item-option')
@@ -258,6 +287,16 @@ test.describe('AI 研判', () => {
     await page.getByTestId('ai-analyze-button').click();
     await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('ai-bulk-select')).toBeVisible();
+
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
+    await page.getByTestId('candidate-ignore-demo-cand-8').click();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeHidden();
+    await page.getByTestId('ai-open-ignored').click();
+    await expect(page.getByTestId('ignored-modal')).toBeVisible();
+    await page.getByTestId('ignored-restore-demo-cand-8').click();
+    await page.getByTestId('ignored-close').click();
+    await expect(page.getByTestId('ignored-modal')).toBeHidden();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
 
     await page.getByTestId('ai-bulk-select').click();
     await page.getByTestId('ai-open-confirm').click();

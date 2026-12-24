@@ -80,7 +80,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.3.1',
+  version: '0.4.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -179,6 +179,18 @@ const INITIAL_CANDIDATES: AiCandidate[] = [
     ageDays: 207,
     extension: 'cab',
   },
+  {
+    id: 'demo-cand-8',
+    name: 'Local / .cache',
+    path: 'C:\\Users\\Demo\\AppData\\Local\\.cache',
+    kind: 'folder',
+    source: '大目录',
+    sizeBytes: 2.4 * GB,
+    fileCount: 15200,
+    modifiedAt: Date.now() - 12 * DAY,
+    ageDays: 12,
+    extension: null,
+  },
 ];
 
 const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
@@ -223,6 +235,12 @@ const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
     confidence: 0.62,
     reason: '驱动包可能用于离线重装，建议确认当前驱动稳定后再删。',
     risk: 'medium',
+  },
+  'demo-cand-8': {
+    verdict: 'review',
+    confidence: 0.48,
+    reason: '体积较大的应用数据目录，名称不明确，无法确认是否可重建。',
+    risk: 'high',
   },
 };
 

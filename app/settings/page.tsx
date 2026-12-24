@@ -6,6 +6,7 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloudDownloadOutlined,
+  DownOutlined,
   ExperimentOutlined,
   HistoryOutlined,
   KeyOutlined,
@@ -16,7 +17,7 @@ import {
   StopOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import { App, AutoComplete, Button, Input, Switch } from 'antd';
+import { App, AutoComplete, Button, Checkbox, Input, Modal, Select, Switch } from 'antd';
 import { apiLlmModels, apiLlmTest } from '../lib/api/cleaner';
 import { formatDateTime, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
@@ -29,7 +30,7 @@ import {
   nextAutoScanAt,
   SCAN_AUTO_REFRESH_DAYS,
 } from '../lib/scanPolicy';
-import type { LlmConfig } from '../lib/types';
+import type { LlmConfig, LlmProtocol } from '../lib/types';
 
 const PAGE_TITLE = (
   <>
@@ -39,37 +40,36 @@ const PAGE_TITLE = (
   </>
 );
 
-const PROVIDER_PRESETS: Array<{
-  label: string;
-  endpoint: string;
-  model: string;
-  note: string;
-}> = [
-  {
-    label: 'DeepSeek',
+const PROTOCOL_DEFAULTS: Record<
+  LlmProtocol,
+  { endpoint: string; model: string; placeholder: string; endpointHint: string }
+> = {
+  openai: {
     endpoint: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
-    note: '需要 API Key',
+    placeholder: 'https://api.deepseek.com/v1',
+    endpointHint: '填到 /v1 即可，程序会自动拼接 /chat/completions 与 /models。',
   },
-  {
-    label: 'OpenAI 兼容',
-    endpoint: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini',
-    note: '需要 API Key',
+  ollama: {
+    endpoint: 'http://localhost:11434',
+    model: '',
+    placeholder: 'http://localhost:11434',
+    endpointHint: '填 Ollama 服务根地址，程序会使用 /api/chat 与 /api/tags。',
   },
-  {
-    label: 'Ollama 本地',
-    endpoint: 'http://localhost:11434/v1',
-    model: 'qwen2.5:7b',
-    note: '可留空 Key',
-  },
+};
+
+const PROTOCOL_OPTIONS = [
+  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'ollama', label: 'Ollama 原生' },
 ];
 
 export default function SettingsPage() {
   const { message } = App.useApp();
   const config = useLlm((state) => state.config);
   const enabled = useLlm((state) => state.enabled);
+  const modelOptions = useLlm((state) => state.modelOptions);
   const updateConfig = useLlm((state) => state.updateConfig);
+  const setModelOptions = useLlm((state) => state.setModelOptions);
   const setEnabled = useLlm((state) => state.setEnabled);
   const report = useCleanup((state) => state.report);
   const drive = useCleanup((state) => state.drive);
@@ -79,7 +79,9 @@ export default function SettingsPage() {
 
   const [testing, setTesting] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [pickedModels, setPickedModels] = useState<string[]>([]);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelFetchNote, setModelFetchNote] = useState('');
 
   const ready = isLlmReady(config);
@@ -97,11 +99,29 @@ export default function SettingsPage() {
     : 0;
 
   const update = (patch: Partial<LlmConfig>) => {
-    if (patch.endpoint !== undefined) {
-      setModels([]);
+    if (patch.endpoint !== undefined || patch.protocol !== undefined) {
+      setFetchedModels([]);
+      setPickedModels([]);
+      setModelPickerOpen(false);
       setModelFetchNote('');
     }
     updateConfig(patch);
+  };
+
+  const handleProtocolChange = (protocol: LlmProtocol) => {
+    const previous = PROTOCOL_DEFAULTS[config.protocol];
+    const next = PROTOCOL_DEFAULTS[protocol];
+    const usingDefaultEndpoint =
+      !config.endpoint.trim() || config.endpoint.trim() === previous.endpoint;
+
+    setModelOptions([]);
+    update({
+      protocol,
+      model: usingDefaultEndpoint ? next.model : '',
+      ...(usingDefaultEndpoint
+        ? { endpoint: next.endpoint }
+        : {}),
+    });
   };
 
   const handleTest = async () => {
@@ -121,11 +141,15 @@ export default function SettingsPage() {
     setModelFetchNote('');
     try {
       const list = await apiLlmModels(config);
-      setModels(list);
-      if (!config.model.trim() && list.length > 0) {
-        update({ model: list[0] });
-      }
-      setModelFetchNote(`已获取 ${list.length} 个模型，可在上方输入框中选择。`);
+      const current = config.model.trim();
+      setFetchedModels(list);
+      setPickedModels(
+        list.filter(
+          (model) => model === current || modelOptions.includes(model),
+        ),
+      );
+      setModelPickerOpen(true);
+      setModelFetchNote(`已获取 ${list.length} 个模型，请勾选要加入列表的模型。`);
     } catch (error) {
       const messageText = getErrorMessage(error);
       setModelFetchNote(messageText);
@@ -133,6 +157,53 @@ export default function SettingsPage() {
     } finally {
       setFetchingModels(false);
     }
+  };
+
+  const handleSaveModels = () => {
+    const selected = fetchedModels.filter((model) =>
+      pickedModels.includes(model),
+    );
+    setModelOptions(selected);
+    if (!config.model.trim() && selected.length > 0) {
+      update({ model: selected[0] });
+    }
+    setModelPickerOpen(false);
+    setModelFetchNote(
+      selected.length > 0
+        ? `已把 ${selected.length} 个模型加入列表。`
+        : '模型列表已清空，仍可手动输入模型 ID。',
+    );
+    message.success(
+      selected.length > 0
+        ? `模型列表已更新（${selected.length} 个）`
+        : '模型列表已清空',
+    );
+  };
+
+  const handleCancelModelPicker = () => {
+    setModelPickerOpen(false);
+    setModelFetchNote(
+      fetchedModels.length > 0
+        ? `已获取 ${fetchedModels.length} 个模型，模型列表未修改。`
+        : modelFetchNote,
+    );
+  };
+
+  const allPicked =
+    fetchedModels.length > 0 && pickedModels.length === fetchedModels.length;
+  const somePicked = pickedModels.length > 0 && !allPicked;
+  const protocolCopy = PROTOCOL_DEFAULTS[config.protocol];
+
+  const togglePickedModel = (model: string, checked: boolean) => {
+    setPickedModels((current) =>
+      checked
+        ? Array.from(new Set([...current, model]))
+        : current.filter((item) => item !== model),
+    );
+  };
+
+  const toggleAllPicked = (checked: boolean) => {
+    setPickedModels(checked ? [...fetchedModels] : []);
   };
 
   const nextScanText = !report
@@ -184,6 +255,23 @@ export default function SettingsPage() {
           </div>
 
           <div className="settings-field">
+            <label htmlFor="llm-protocol">
+              <ApiOutlined /> 接口协议
+            </label>
+            <Select
+              id="llm-protocol"
+              value={config.protocol}
+              options={PROTOCOL_OPTIONS}
+              onChange={(protocol) => handleProtocolChange(protocol as LlmProtocol)}
+              data-testid="llm-protocol"
+            />
+            <span className="field-hint">
+              选择接口的请求格式。OpenAI 兼容适合 DeepSeek 等服务；Ollama 原生使用
+              <code>/api/chat</code> 与 <code>/api/tags</code>。
+            </span>
+          </div>
+
+          <div className="settings-field">
             <label htmlFor="llm-endpoint">
               <ApiOutlined /> 接口地址
             </label>
@@ -191,14 +279,12 @@ export default function SettingsPage() {
               id="llm-endpoint"
               value={config.endpoint}
               onChange={(event) => update({ endpoint: event.target.value })}
-              placeholder="https://api.deepseek.com/v1"
+              placeholder={protocolCopy.placeholder}
               autoComplete="off"
               spellCheck={false}
               data-testid="llm-endpoint"
             />
-            <span className="field-hint">
-              填到 <code>/v1</code> 即可，程序会自动拼接 <code>/chat/completions</code>。
-            </span>
+            <span className="field-hint">{protocolCopy.endpointHint}</span>
           </div>
 
           <div className="settings-field">
@@ -210,9 +296,15 @@ export default function SettingsPage() {
                 id="llm-model"
                 value={config.model}
                 onChange={(value) => update({ model: value })}
-                options={models.map((model) => ({ value: model }))}
-                placeholder="deepseek-chat"
+                options={modelOptions.map((model) => ({ value: model }))}
+                placeholder="从模型列表选择，或手动输入模型 ID"
                 autoComplete="off"
+                suffix={
+                  <span className="model-arrow" data-testid="llm-model-arrow">
+                    <DownOutlined />
+                  </span>
+                }
+                className="model-autocomplete"
                 data-testid="llm-model"
               />
               <Button
@@ -229,7 +321,9 @@ export default function SettingsPage() {
             </div>
             <span className="field-hint">
               {modelFetchNote ||
-                '可直接填写模型 ID，也可以从接口获取模型列表后选择。'}
+                (modelOptions.length > 0
+                  ? `模型列表中有 ${modelOptions.length} 个模型；也可以直接输入其他模型 ID。`
+                  : '获取模型列表后勾选要加入列表的模型；也可以手动输入模型 ID。')}
             </span>
           </div>
 
@@ -269,23 +363,6 @@ export default function SettingsPage() {
             </span>
           </div>
 
-          <div className="preset-row">
-            <span>常用接口</span>
-            {PROVIDER_PRESETS.map((preset) => (
-              <Button
-                key={preset.label}
-                size="small"
-                type="text"
-                title={preset.note}
-                onClick={() =>
-                  update({ endpoint: preset.endpoint, model: preset.model })
-                }
-              >
-                {preset.label}
-              </Button>
-            ))}
-          </div>
-
           <div className="settings-actions">
             <span className="autosave-note">
               <CheckCircleOutlined /> 更改会立即保存在本机
@@ -309,6 +386,7 @@ export default function SettingsPage() {
             <span>
               测试连接会发送一条极短的“只回复 OK”消息。真实研判时，发送给模型的只有候选项目的元数据，
               不包含任何文件内容；路径中的用户名会被替换为 <code>%USERPROFILE%</code>。
+              模型列表和“不处理清单”也只保存在本机。
             </span>
           </div>
         </section>
@@ -438,6 +516,56 @@ export default function SettingsPage() {
           </section>
         </div>
       </div>
+
+      <Modal
+        open={modelPickerOpen}
+        title="选择要加入列表的模型"
+        centered
+        width={540}
+        destroyOnHidden
+        onCancel={handleCancelModelPicker}
+        footer={
+          <>
+            <Button onClick={handleCancelModelPicker}>取消</Button>
+            <Button
+              type="primary"
+              onClick={handleSaveModels}
+              data-testid="llm-save-models"
+            >
+              保存到模型列表
+            </Button>
+          </>
+        }
+      >
+        <div data-testid="llm-model-picker">
+          <p className="model-picker-copy">
+            勾选要出现在模型下拉列表中的模型。未勾选的模型不会显示，但仍可手动输入模型 ID。
+          </p>
+          <div className="model-picker-toolbar">
+            <Checkbox
+              checked={allPicked}
+              indeterminate={somePicked}
+              onChange={(event) => toggleAllPicked(event.target.checked)}
+            >
+              全选（{fetchedModels.length}）
+            </Checkbox>
+            <span>已选 {pickedModels.length} 个</span>
+          </div>
+          <div className="model-picker-list">
+            {fetchedModels.map((model) => (
+              <Checkbox
+                key={model}
+                checked={pickedModels.includes(model)}
+                onChange={(event) =>
+                  togglePickedModel(model, event.target.checked)
+                }
+              >
+                <span className="model-picker-id">{model}</span>
+              </Checkbox>
+            ))}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
