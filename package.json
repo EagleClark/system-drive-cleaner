@@ -1,6 +1,6 @@
 {
   "name": "system-drive-cleaner",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "DriveTidy — 面向 Windows C 盘的分级清理与 LLM 辅助研判工具",
   "license": "MIT",
   "author": "Eagle Clark",

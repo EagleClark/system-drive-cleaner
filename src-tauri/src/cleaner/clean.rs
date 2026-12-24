@@ -1,9 +1,11 @@
 use crate::cleaner::platform::{
-  empty_recycle_bin, is_critical_or_ancestor, is_reparse_point, is_user_admin, recycle_bin_info,
+  empty_recycle_bin, is_critical_or_ancestor, is_reparse_point, is_user_admin,
+  metadata_is_reparse_point, recycle_bin_info,
 };
 use crate::cleaner::rules::{expand_rule_paths, find_rule};
 use crate::cleaner::scan::measure_paths;
 use crate::cleaner::types::{CleanMethod, CleanResult, CleanedItemResult, CleanupRule};
+use rayon::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +17,7 @@ pub struct FailureSink {
 }
 
 impl FailureSink {
-  fn new() -> Self {
+  pub(crate) fn new() -> Self {
     Self {
       count: 0,
       messages: Vec::new(),
@@ -28,6 +30,12 @@ impl FailureSink {
       self.messages.push(message);
     }
   }
+
+  pub(crate) fn merge(&mut self, other: FailureSink) {
+    self.count = self.count.saturating_add(other.count);
+    self.messages.extend(other.messages);
+    self.messages.truncate(MAX_FAILURE_MESSAGES);
+  }
 }
 
 fn display_path(path: &Path) -> String {
@@ -35,8 +43,12 @@ fn display_path(path: &Path) -> String {
   text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
 }
 
-fn clear_readonly(path: &Path) {
-  let Ok(metadata) = fs::symlink_metadata(path) else {
+fn clear_readonly(entry: &DeleteEntry, failures: &mut FailureSink) {
+  if !entry.readonly {
+    return;
+  }
+
+  let Ok(metadata) = fs::symlink_metadata(&entry.path) else {
     return;
   };
 
@@ -44,22 +56,45 @@ fn clear_readonly(path: &Path) {
   if permissions.readonly() {
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
-    let _ = fs::set_permissions(path, permissions);
+    if let Err(error) = fs::set_permissions(&entry.path, permissions) {
+      failures.record(format!(
+        "无法取消只读属性 {}：{error}",
+        display_path(&entry.path)
+      ));
+    }
   }
+}
+
+struct DeleteEntry {
+  path: PathBuf,
+  is_dir: bool,
+  bytes: u64,
+  readonly: bool,
+  depth: usize,
 }
 
 fn collect_delete_entries(
   root: &Path,
   include_root: bool,
   failures: &mut FailureSink,
-) -> Vec<(PathBuf, bool)> {
+) -> Vec<DeleteEntry> {
   let Ok(root_metadata) = fs::symlink_metadata(root) else {
     return Vec::new();
   };
 
-  if is_reparse_point(root) {
+  if metadata_is_reparse_point(&root_metadata) {
     if include_root {
-      return vec![(root.to_path_buf(), root_metadata.is_dir())];
+      return vec![DeleteEntry {
+        path: root.to_path_buf(),
+        is_dir: root_metadata.is_dir(),
+        bytes: if root_metadata.is_file() {
+          root_metadata.len()
+        } else {
+          0
+        },
+        readonly: root_metadata.permissions().readonly(),
+        depth: 0,
+      }];
     }
     return Vec::new();
   }
@@ -67,16 +102,26 @@ fn collect_delete_entries(
   let mut entries = Vec::new();
 
   if include_root {
-    entries.push((root.to_path_buf(), root_metadata.is_dir()));
+    entries.push(DeleteEntry {
+      path: root.to_path_buf(),
+      is_dir: root_metadata.is_dir(),
+      bytes: if root_metadata.is_file() {
+        root_metadata.len()
+      } else {
+        0
+      },
+      readonly: root_metadata.permissions().readonly(),
+      depth: 0,
+    });
   }
 
   if !root_metadata.is_dir() {
     return entries;
   }
 
-  let mut stack = vec![root.to_path_buf()];
+  let mut stack = vec![(root.to_path_buf(), 0usize)];
 
-  while let Some(directory) = stack.pop() {
+  while let Some((directory, depth)) = stack.pop() {
     let read = match fs::read_dir(&directory) {
       Ok(read) => read,
       Err(error) => {
@@ -91,25 +136,33 @@ fn collect_delete_entries(
     for entry in read.flatten() {
       let path = entry.path();
 
-      let metadata = match fs::symlink_metadata(&path) {
+      let metadata = match entry.metadata() {
         Ok(metadata) => metadata,
         Err(error) => {
           failures.record(format!("无法读取 {}：{error}", display_path(&path)));
           continue;
         }
       };
+      let is_dir = metadata.is_dir();
+      let entry = DeleteEntry {
+        path: path.clone(),
+        is_dir,
+        bytes: if is_dir { 0 } else { metadata.len() },
+        readonly: metadata.permissions().readonly(),
+        depth: depth + 1,
+      };
 
-      if is_reparse_point(&path) {
+      if metadata_is_reparse_point(&metadata) {
         // 只删除链接本身，绝不跟随到链接目标。
-        entries.push((path, metadata.is_dir()));
+        entries.push(entry);
         continue;
       }
 
-      if metadata.is_dir() {
-        entries.push((path.clone(), true));
-        stack.push(path);
+      if is_dir {
+        entries.push(entry);
+        stack.push((path, depth + 1));
       } else {
-        entries.push((path, false));
+        entries.push(entry);
       }
     }
   }
@@ -122,40 +175,74 @@ pub fn delete_tree(root: &Path, include_root: bool, failures: &mut FailureSink) 
   let entries = collect_delete_entries(root, include_root, failures);
   let mut bytes = 0u64;
   let mut files = 0u64;
+  let (file_entries, mut directory_entries): (Vec<&DeleteEntry>, Vec<&DeleteEntry>) =
+    entries.iter().partition(|entry| !entry.is_dir);
 
-  for (path, is_dir) in entries.into_iter().rev() {
-    let metadata = fs::symlink_metadata(&path).ok();
-    clear_readonly(&path);
+  let file_outcomes: Vec<(u64, u64, FailureSink)> = file_entries
+    .par_iter()
+    .map(|entry| {
+      let mut local_failures = FailureSink::new();
+      let mut file_count = 0u64;
+      let mut file_bytes = 0u64;
+      clear_readonly(entry, &mut local_failures);
 
-    if is_dir {
-      if fs::remove_dir(&path).is_err() {
-        // 某些重解析点会被识别为文件，尝试另一种删除方式。
-        if fs::remove_file(&path).is_err() {
-          failures.record(format!(
-            "无法删除目录 {}（可能被占用）",
-            display_path(&path)
-          ));
-        }
-      }
-    } else {
-      match fs::remove_file(&path) {
+      match fs::remove_file(&entry.path) {
         Ok(()) => {
-          files = files.saturating_add(1);
-          if let Some(metadata) = metadata {
-            bytes = bytes.saturating_add(metadata.len());
-          }
+          file_count = 1;
+          file_bytes = entry.bytes;
         }
         Err(_) => {
-          if fs::remove_dir(&path).is_ok() {
-            continue;
+          if fs::remove_dir(&entry.path).is_err() {
+            local_failures.record(format!(
+              "无法删除文件 {}（可能被占用）",
+              display_path(&entry.path)
+            ));
           }
-          failures.record(format!(
-            "无法删除文件 {}（可能被占用）",
-            display_path(&path)
-          ));
         }
       }
+
+      (file_bytes, file_count, local_failures)
+    })
+    .collect();
+
+  for (file_bytes, file_count, local_failures) in file_outcomes {
+    bytes = bytes.saturating_add(file_bytes);
+    files = files.saturating_add(file_count);
+    failures.merge(local_failures);
+  }
+
+  directory_entries.sort_by(|left, right| right.depth.cmp(&left.depth));
+  let mut index = 0;
+
+  while index < directory_entries.len() {
+    let depth = directory_entries[index].depth;
+    let mut end = index + 1;
+    while end < directory_entries.len() && directory_entries[end].depth == depth {
+      end += 1;
     }
+
+    let outcomes: Vec<FailureSink> = directory_entries[index..end]
+      .par_iter()
+      .map(|entry| {
+        let mut local_failures = FailureSink::new();
+        clear_readonly(entry, &mut local_failures);
+
+        if fs::remove_dir(&entry.path).is_err() && fs::remove_file(&entry.path).is_err() {
+          local_failures.record(format!(
+            "无法删除目录 {}（可能被占用）",
+            display_path(&entry.path)
+          ));
+        }
+
+        local_failures
+      })
+      .collect();
+
+    for local_failures in outcomes {
+      failures.merge(local_failures);
+    }
+
+    index = end;
   }
 
   (bytes, files)
@@ -172,8 +259,13 @@ fn direct_children(root: &Path, failures: &mut FailureSink) -> Vec<PathBuf> {
 
   read
     .flatten()
+    .filter(|entry| {
+      entry
+        .metadata()
+        .map(|metadata| !metadata_is_reparse_point(&metadata))
+        .unwrap_or(false)
+    })
     .map(|entry| entry.path())
-    .filter(|path| !is_reparse_point(path))
     .collect()
 }
 
@@ -215,13 +307,20 @@ fn clean_rule_contents_permanent(root: &Path, failures: &mut FailureSink) -> (u6
   let mut bytes = 0u64;
   let mut files = 0u64;
 
-  for child in direct_children(root, failures) {
-    if is_reparse_point(&child) {
-      continue;
-    }
-    let (child_bytes, child_files) = delete_tree(&child, true, failures);
+  let children = direct_children(root, failures);
+  let outcomes: Vec<(u64, u64, FailureSink)> = children
+    .par_iter()
+    .map(|child| {
+      let mut local_failures = FailureSink::new();
+      let (child_bytes, child_files) = delete_tree(child, true, &mut local_failures);
+      (child_bytes, child_files, local_failures)
+    })
+    .collect();
+
+  for (child_bytes, child_files, local_failures) in outcomes {
     bytes = bytes.saturating_add(child_bytes);
     files = files.saturating_add(child_files);
+    failures.merge(local_failures);
   }
 
   (bytes, files)
@@ -477,5 +576,40 @@ mod tests {
   fn critical_path_is_rejected() {
     let rule = rule_for(PathBuf::from(r"C:\Windows"), CleanMethod::Contents);
     assert!(ensure_safe_root(&rule, Path::new(r"C:\Windows")).is_err());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn deleting_tree_removes_junction_without_touching_target() {
+    use std::process::Command;
+
+    let target = test_root("junction-target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("keep.txt"), b"keep").unwrap();
+
+    let parent = test_root("junction-parent");
+    fs::create_dir_all(&parent).unwrap();
+    let link = parent.join("link");
+    let output = Command::new("cmd")
+      .args(["/C", "mklink", "/J"])
+      .arg(&link)
+      .arg(&target)
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "mklink /J failed: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+
+    let mut failures = FailureSink::new();
+    delete_tree(&parent, false, &mut failures);
+
+    assert!(!link.exists());
+    assert!(target.join("keep.txt").exists());
+    assert_eq!(failures.count, 0);
+
+    let _ = fs::remove_dir_all(&parent);
+    let _ = fs::remove_dir_all(&target);
   }
 }

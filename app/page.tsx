@@ -19,6 +19,7 @@ import { LoadingPanel } from './components/LoadingPanel';
 import { PageIntro } from './components/PageIntro';
 import { RelaunchButton } from './components/RelaunchButton';
 import { RiskBadge } from './components/RiskBadge';
+import { ScanStrip } from './components/ScanStrip';
 import { formatBytes, formatCount, formatDateTime, formatPercent } from './lib/format';
 import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from './lib/labels';
 import { useCleanup } from './lib/store/cleanup';
@@ -68,18 +69,10 @@ export default function DashboardPage() {
           description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
         />
         {scanning ? (
-          <LoadingPanel
-            label={scanLabel || '正在扫描 C 盘…'}
-            action={
-              <Button
-                onClick={() => {
-                  useCleanup.getState().cancelScan();
-                }}
-              >
-                停止扫描
-              </Button>
-            }
-          />
+          <>
+            <ScanStrip />
+            <LoadingPanel label={scanLabel || '正在扫描 C 盘…'} />
+          </>
         ) : (
           <EmptyState
             icon={<DeleteOutlined />}
@@ -158,6 +151,8 @@ export default function DashboardPage() {
         }
         description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
       />
+
+      <ScanStrip />
 
       <section className="dashboard-grid">
         <article className="drive-card reveal">

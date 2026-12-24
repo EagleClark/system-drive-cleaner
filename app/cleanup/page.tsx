@@ -81,7 +81,10 @@ export default function CleanupPage() {
       <div className="app-page">
         <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
         {scanning ? (
-          <LoadingPanel label={scanLabel || '正在扫描 C 盘…'} />
+          <>
+            <ScanStrip />
+            <LoadingPanel label={scanLabel || '正在扫描 C 盘…'} />
+          </>
         ) : (
           <EmptyState
             icon={<DeleteOutlined />}

@@ -7,7 +7,9 @@ import CleanupPage from '@/app/cleanup/page';
 import HistoryPage from '@/app/history/page';
 import DashboardPage from '@/app/page';
 import SettingsPage from '@/app/settings/page';
+import ScanPage from '@/app/scan/page';
 import { useLlm } from '@/app/lib/store/llm';
+import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
 vi.mock('next/navigation', () => ({
@@ -144,5 +146,40 @@ describe('清理记录与设置', () => {
     expect(screen.getByText('许可证与使用边界')).toBeInTheDocument();
     expect(screen.getByTestId('open-repository')).toBeInTheDocument();
     expect(screen.queryByTestId('llm-endpoint')).not.toBeInTheDocument();
+  });
+});
+
+describe('扫描清单', () => {
+  it('展示每个清理项目和 AI 候选阶段的状态', () => {
+    renderWithAntd(<ScanPage />);
+
+    expect(screen.getByTestId('scan-checklist')).toBeInTheDocument();
+    expect(screen.getByTestId('scan-item-user-temp')).toHaveAttribute(
+      'data-status',
+      'done',
+    );
+    expect(screen.getByTestId('scan-item-ai-candidates')).toHaveAttribute(
+      'data-status',
+      'done',
+    );
+    expect(screen.getByTestId('scan-page')).toHaveTextContent('逐项扫描清单');
+  });
+
+  it('前端状态重置后可以重新接入仍在运行的 Rust 任务', async () => {
+    const running = useCleanup.getState().scanAll();
+    await waitFor(() => {
+      expect(useCleanup.getState().scanning).toBe(true);
+      expect(useCleanup.getState().scanChecklist.length).toBeGreaterThan(0);
+    });
+
+    resetCleanupStore();
+    await useCleanup.getState().bootstrap();
+    await running;
+
+    expect(useCleanup.getState().scanStatus).toBe('completed');
+    expect(useCleanup.getState().report).not.toBeNull();
+    expect(useCleanup.getState().scanChecklist.every((item) => item.status === 'done')).toBe(
+      true,
+    );
   });
 });

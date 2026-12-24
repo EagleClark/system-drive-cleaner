@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import { render } from '@testing-library/react';
 import { resetDemoState } from '@/app/lib/demo/demoData';
+import { resetDemoScanState } from '@/app/lib/demo/demoScan';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
 import { resetLlmStore } from '@/app/lib/store/llm';
 
@@ -14,6 +15,7 @@ export function renderWithAntd(ui: ReactElement) {
 }
 
 export async function prepareDemoState() {
+  resetDemoScanState();
   resetCleanupStore();
   resetLlmStore();
   resetDemoState();

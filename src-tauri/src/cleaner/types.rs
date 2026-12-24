@@ -83,11 +83,31 @@ pub struct ScanReport {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScanProgress {
-  pub phase: String,
-  pub current: usize,
-  pub total: usize,
-  pub label: String,
+pub struct ScanChecklistItem {
+  pub key: String,
+  pub title: String,
+  pub group: String,
+  pub risk: Option<RiskLevel>,
+  pub status: String,
+  pub bytes: u64,
+  pub file_count: u64,
+  pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStateSnapshot {
+  pub scan_id: u64,
+  pub mode: String,
+  pub status: String,
+  pub started_at: u64,
+  pub finished_at: Option<u64>,
+  pub items: Vec<ScanChecklistItem>,
+  pub completed_count: usize,
+  pub total_count: usize,
+  pub error: Option<String>,
+  pub report: Option<ScanReport>,
+  pub candidates: Option<Vec<AiCandidate>>,
 }
 
 #[derive(Debug, Clone, Serialize)]

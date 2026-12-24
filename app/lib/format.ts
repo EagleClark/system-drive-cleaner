@@ -41,6 +41,23 @@ export function formatDateTime(timestamp: number): string {
   }).format(new Date(timestamp));
 }
 
+export function formatDuration(milliseconds: number): string {
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) {
+    return '—';
+  }
+
+  if (milliseconds < 1000) {
+    return `${Math.round(milliseconds)} ms`;
+  }
+
+  const seconds = milliseconds / 1000;
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)} 秒`;
+  }
+
+  return `${Math.floor(seconds / 60)} 分 ${Math.round(seconds % 60)} 秒`;
+}
+
 export function formatAge(days: number): string {
   if (!Number.isFinite(days) || days <= 0) {
     return '刚刚';

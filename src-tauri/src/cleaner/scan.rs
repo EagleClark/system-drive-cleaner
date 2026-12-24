@@ -1,9 +1,12 @@
-use crate::cleaner::platform::{is_reparse_point, modified_millis, now_millis, recycle_bin_info};
-use crate::cleaner::rules::{all_rules, expand_rule_paths};
-use crate::cleaner::types::{CleanMethod, CleanupItem, CleanupRule, ScanReport};
+use crate::cleaner::platform::{
+  is_reparse_point, metadata_is_reparse_point, modified_millis, recycle_bin_info,
+};
+use crate::cleaner::rules::expand_rule_paths;
+use crate::cleaner::types::{CleanMethod, CleanupItem, CleanupRule};
+use rayon::prelude::*;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Measured {
@@ -30,6 +33,69 @@ fn cancelled(cancel: Option<&AtomicBool>) -> bool {
     .unwrap_or(false)
 }
 
+#[derive(Default)]
+struct MeasureCounter {
+  bytes: AtomicU64,
+  file_count: AtomicU64,
+  newest_modified_at: AtomicU64,
+}
+
+impl MeasureCounter {
+  fn add_file(&self, metadata: &fs::Metadata) {
+    self.bytes.fetch_add(metadata.len(), Ordering::Relaxed);
+    self.file_count.fetch_add(1, Ordering::Relaxed);
+    self
+      .newest_modified_at
+      .fetch_max(modified_millis(metadata), Ordering::Relaxed);
+  }
+
+  fn snapshot(&self) -> Measured {
+    Measured {
+      bytes: self.bytes.load(Ordering::Relaxed),
+      file_count: self.file_count.load(Ordering::Relaxed),
+      newest_modified_at: self.newest_modified_at.load(Ordering::Relaxed),
+    }
+  }
+}
+
+fn measure_directory(directory: &Path, cancel: Option<&AtomicBool>, counter: &MeasureCounter) {
+  if cancelled(cancel) {
+    return;
+  }
+
+  let Ok(entries) = fs::read_dir(directory) else {
+    return;
+  };
+
+  let mut directories = Vec::new();
+
+  for entry in entries.flatten() {
+    if cancelled(cancel) {
+      return;
+    }
+
+    let Ok(metadata) = entry.metadata() else {
+      continue;
+    };
+
+    if metadata_is_reparse_point(&metadata) {
+      continue;
+    }
+
+    if metadata.is_dir() {
+      directories.push(entry.path());
+    } else if metadata.is_file() {
+      counter.add_file(&metadata);
+    }
+  }
+
+  if !cancelled(cancel) {
+    directories
+      .into_par_iter()
+      .for_each(|child| measure_directory(&child, cancel, counter));
+  }
+}
+
 /// 迭代遍历整个目录树并累计文件大小。不会跟随重解析点（符号链接 / 目录联接），
 /// 因此不会把缓存目录之外的用户数据计算进来。提供取消标志时会在遍历中尽快返回。
 pub fn measure_paths_with_cancel(
@@ -37,66 +103,34 @@ pub fn measure_paths_with_cancel(
   include_file_root: bool,
   cancel: Option<&AtomicBool>,
 ) -> Measured {
-  let mut measured = Measured::default();
-
   if cancelled(cancel) {
-    return measured;
-  }
-
-  if is_reparse_point(root) {
-    return measured;
+    return Measured::default();
   }
 
   let Ok(metadata) = fs::symlink_metadata(root) else {
-    return measured;
+    return Measured::default();
+  };
+
+  if metadata_is_reparse_point(&metadata) {
+    return Measured::default();
   };
 
   if metadata.is_file() {
     if include_file_root {
+      let mut measured = Measured::default();
       measured.add_file(&metadata);
+      return measured;
     }
-    return measured;
+    return Measured::default();
   }
 
   if !metadata.is_dir() {
-    return measured;
+    return Measured::default();
   }
 
-  let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-
-  while let Some(directory) = stack.pop() {
-    if cancelled(cancel) {
-      return measured;
-    }
-
-    let Ok(entries) = fs::read_dir(&directory) else {
-      continue;
-    };
-
-    for entry in entries.flatten() {
-      if cancelled(cancel) {
-        return measured;
-      }
-
-      let path = entry.path();
-
-      if is_reparse_point(&path) {
-        continue;
-      }
-
-      let Ok(child_metadata) = fs::symlink_metadata(&path) else {
-        continue;
-      };
-
-      if child_metadata.is_dir() {
-        stack.push(path);
-      } else if child_metadata.is_file() {
-        measured.add_file(&child_metadata);
-      }
-    }
-  }
-
-  measured
+  let counter = MeasureCounter::default();
+  measure_directory(root, cancel, &counter);
+  counter.snapshot()
 }
 
 fn path_display(path: &Path) -> String {
@@ -104,11 +138,8 @@ fn path_display(path: &Path) -> String {
   text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
 }
 
-pub fn scan_rule(
-  rule: &CleanupRule,
-  warnings: &mut Vec<String>,
-  cancel: &AtomicBool,
-) -> CleanupItem {
+pub fn scan_rule(rule: &CleanupRule, cancel: &AtomicBool) -> (CleanupItem, Vec<String>) {
+  let mut warnings = Vec::new();
   let mut item = CleanupItem {
     rule_id: rule.id.clone(),
     title: rule.title.clone(),
@@ -128,7 +159,7 @@ pub fn scan_rule(
   };
 
   if rule.method == CleanMethod::Manual && rule.paths.is_empty() {
-    return item;
+    return (item, warnings);
   }
 
   for path in expand_rule_paths(rule) {
@@ -173,54 +204,15 @@ pub fn scan_rule(
 
   item.path_count = item.paths.len();
   item.exists = item.path_count > 0;
-  item
-}
-
-pub fn scan_cleanup_sync<F>(cancel: &AtomicBool, mut on_progress: F) -> Result<ScanReport, String>
-where
-  F: FnMut(usize, usize, &str),
-{
-  let rules = all_rules();
-  let total = rules.len();
-  let mut items = Vec::with_capacity(total);
-  let mut warnings = Vec::new();
-
-  for (index, rule) in rules.iter().enumerate() {
-    if cancel.load(Ordering::Relaxed) {
-      return Err("SCAN_CANCELLED".into());
-    }
-
-    on_progress(index, total, "正在扫描清理建议");
-    items.push(scan_rule(rule, &mut warnings, cancel));
-
-    if cancel.load(Ordering::Relaxed) {
-      return Err("SCAN_CANCELLED".into());
-    }
-  }
-
-  on_progress(total, total, "扫描完成");
-
-  let total_bytes = items
-    .iter()
-    .fold(0u64, |total, item| total.saturating_add(item.bytes));
-  let total_files = items
-    .iter()
-    .fold(0u64, |total, item| total.saturating_add(item.file_count));
-
-  Ok(ScanReport {
-    items,
-    total_bytes,
-    total_files,
-    scanned_at: now_millis(),
-    is_admin: crate::cleaner::platform::is_user_admin(),
-    warnings,
-  })
+  (item, warnings)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::cleaner::platform::test_temp_path;
+  use crate::cleaner::rules::all_rules;
+  use std::path::PathBuf;
 
   fn create_test_tree(name: &str) -> PathBuf {
     let root = test_temp_path(&format!("scan-{name}"));
@@ -260,10 +252,38 @@ mod tests {
       measure_paths_with_cancel(&root, true, Some(&cancel)).file_count,
       0
     );
-    assert_eq!(
-      scan_cleanup_sync(&cancel, |_, _, _| {}).unwrap_err(),
-      "SCAN_CANCELLED"
-    );
+    let (item, _) = scan_rule(&all_rules()[0], &cancel);
+    assert_eq!(item.file_count, 0);
     fs::remove_dir_all(root).unwrap();
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn measure_does_not_follow_directory_junction() {
+    use std::process::Command;
+
+    let target = create_test_tree("junction-target");
+    let parent = test_temp_path("junction-parent");
+    fs::create_dir_all(&parent).unwrap();
+    let link = parent.join("link");
+    let output = Command::new("cmd")
+      .args(["/C", "mklink", "/J"])
+      .arg(&link)
+      .arg(&target)
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "mklink /J failed: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+
+    let measured = measure_paths(&parent, true);
+    assert_eq!(measured.file_count, 0);
+    assert_eq!(measured.bytes, 0);
+
+    let _ = fs::remove_dir(&link);
+    let _ = fs::remove_dir_all(&parent);
+    let _ = fs::remove_dir_all(&target);
   }
 }

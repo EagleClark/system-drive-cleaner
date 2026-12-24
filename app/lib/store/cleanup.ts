@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import {
-  apiBeginScan,
   apiCancelScan,
   apiCleanCandidates,
   apiCleanRules,
@@ -8,10 +7,9 @@ import {
   apiGetAppInfo,
   apiGetDriveInfo,
   apiGetHistory,
+  apiGetScanState,
   apiLlmAnalyze,
-  apiScanAiCandidates,
-  apiScanCleanup,
-  subscribeScanProgress,
+  apiStartScan,
 } from '../api/cleaner';
 import { isTauriRuntime } from '../desktop';
 import { getErrorMessage } from '../format';
@@ -37,16 +35,25 @@ import type {
   HistoryEntry,
   LlmConfig,
   RiskLevel,
+  ScanChecklistItem,
+  ScanJobMode,
+  ScanJobStatus,
   ScanReport,
+  ScanStateSnapshot,
 } from '../types';
 
 interface CleanupState {
   ready: boolean;
   isDesktop: boolean;
   scanning: boolean;
+  scanStatus: ScanJobStatus;
+  scanMode: ScanJobMode;
+  scanChecklist: ScanChecklistItem[];
   scanLabel: string;
   scanCurrent: number;
   scanTotal: number;
+  scanStartedAt: number | null;
+  scanFinishedAt: number | null;
   drive: DriveInfo | null;
   appInfo: AppInfo | null;
   report: ScanReport | null;
@@ -81,16 +88,21 @@ interface CleanupState {
 }
 
 let bootstrapPromise: Promise<void> | null = null;
-let unsubscribeProgress: (() => void) | null = null;
 let cancelRequested = false;
+let scanPollGeneration = 0;
 
 const DATA_RESET = {
   ready: false,
   isDesktop: false,
   scanning: false,
+  scanStatus: 'idle',
+  scanMode: 'full',
+  scanChecklist: [],
   scanLabel: '',
   scanCurrent: 0,
   scanTotal: 0,
+  scanStartedAt: null,
+  scanFinishedAt: null,
   drive: null,
   appInfo: null,
   report: null,
@@ -158,6 +170,157 @@ function applyRuleCleanResult(report: ScanReport, result: CleanResult): ScanRepo
   };
 }
 
+function delay(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function scanModeLabel(mode: ScanJobMode) {
+  return mode === 'candidates' ? '正在查找 AI 候选项目' : '正在扫描清理建议';
+}
+
+function applyScanSnapshot(
+  snapshot: ScanStateSnapshot,
+  options: { preserveVerdicts?: boolean } = {},
+) {
+  const current = useCleanup.getState();
+  const running = snapshot.status === 'running';
+  const next: Partial<CleanupState> = {
+    scanning: running,
+    scanStatus: snapshot.status,
+    scanMode: snapshot.mode,
+    scanChecklist: snapshot.items,
+    scanLabel: running
+      ? cancelRequested
+        ? '正在停止扫描…'
+        : scanModeLabel(snapshot.mode)
+      : '',
+    scanCurrent: snapshot.completedCount,
+    scanTotal: snapshot.totalCount,
+    scanStartedAt: snapshot.startedAt > 0 ? snapshot.startedAt : null,
+    scanFinishedAt: snapshot.finishedAt,
+  };
+
+  if (snapshot.status === 'completed') {
+    if (snapshot.mode === 'full' && snapshot.report) {
+      const report = {
+        ...snapshot.report,
+        isAdmin: current.drive?.isAdmin ?? snapshot.report.isAdmin,
+      };
+      next.report = report;
+      next.selectedRuleIds = defaultSelectedRuleIds(report);
+    }
+
+    if (snapshot.candidates) {
+      const available = new Set(
+        snapshot.candidates.map((candidate) => candidate.id),
+      );
+      const verdicts = options.preserveVerdicts ? current.verdicts : {};
+      next.candidates = snapshot.candidates;
+      next.candidatesLoaded = true;
+      next.selectedCandidateIds = [];
+      next.verdicts = Object.fromEntries(
+        Object.entries(verdicts).filter(([id]) => available.has(id)),
+      );
+    }
+
+    next.error = null;
+  } else if (snapshot.status === 'failed') {
+    next.error = snapshot.error ?? '扫描失败。';
+  } else if (snapshot.status === 'cancelled') {
+    next.error = null;
+  }
+
+  if (!running) {
+    cancelRequested = false;
+  }
+
+  useCleanup.setState(next);
+
+  if (snapshot.status === 'completed') {
+    const state = useCleanup.getState();
+    if (state.report) {
+      persistReport(state.report, state.appInfo);
+    }
+    if (snapshot.candidates) {
+      persistCandidates(state.appInfo, state.candidates, state.verdicts);
+    }
+    void apiGetDriveInfo()
+      .then((drive) => {
+        useCleanup.setState({ drive });
+      })
+      .catch(() => {
+        // 容量刷新失败不影响扫描结果。
+      });
+  }
+}
+
+async function pollUntilTerminal(
+  initial: ScanStateSnapshot,
+  generation: number,
+) {
+  let snapshot = initial;
+
+  while (snapshot.status === 'running' && generation === scanPollGeneration) {
+    await delay(140);
+    if (generation !== scanPollGeneration) {
+      return;
+    }
+
+    snapshot = await apiGetScanState();
+    if (generation !== scanPollGeneration) {
+      return;
+    }
+
+    applyScanSnapshot(snapshot);
+  }
+}
+
+async function beginScan(mode: ScanJobMode) {
+  const current = useCleanup.getState();
+  if (current.scanning || current.cleaning) {
+    return;
+  }
+
+  cancelRequested = false;
+  const generation = ++scanPollGeneration;
+  useCleanup.setState({
+    scanning: true,
+    scanStatus: 'running',
+    scanMode: mode,
+    scanChecklist: [],
+    scanLabel: scanModeLabel(mode),
+    scanCurrent: 0,
+    scanTotal: 0,
+    scanStartedAt: Date.now(),
+    scanFinishedAt: null,
+    error: null,
+  });
+
+  try {
+    const initial = await apiStartScan(mode);
+    if (generation !== scanPollGeneration) {
+      return;
+    }
+
+    applyScanSnapshot(initial);
+    if (initial.status === 'running') {
+      await pollUntilTerminal(initial, generation);
+    }
+  } catch (error) {
+    if (generation === scanPollGeneration) {
+      cancelRequested = false;
+      useCleanup.setState({
+        scanning: false,
+        scanStatus: 'failed',
+        scanLabel: '',
+        error: getErrorMessage(error),
+      });
+    }
+  }
+}
+
 export const useCleanup = create<CleanupState>()((set, get) => ({
   ...DATA_RESET,
   bootstrap: () => {
@@ -167,48 +330,73 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 
     bootstrapPromise = (async () => {
       try {
-        unsubscribeProgress?.();
-        unsubscribeProgress = await subscribeScanProgress((progress) => {
-          if (cancelRequested) {
-            return;
-          }
-
-          set({
-            scanLabel: progress.label,
-            scanCurrent: progress.current,
-            scanTotal: progress.total,
-          });
-        });
-
-        const [appInfo, drive, history] = await Promise.all([
+        const [appInfo, drive, history, scanState] = await Promise.all([
           apiGetAppInfo(),
           apiGetDriveInfo(),
           apiGetHistory(),
+          apiGetScanState(),
         ]);
 
         const cached = readScanCache(appInfo.version);
         const cachedCandidates = readCandidateCache(appInfo.version, appInfo.sessionId);
-        const report = cached
+        let report = cached
           ? { ...cached.report, isAdmin: drive.isAdmin }
           : null;
+        let candidates = cachedCandidates?.candidates ?? [];
+        let verdicts = cachedCandidates?.verdicts ?? {};
+        let candidatesLoaded = Boolean(cachedCandidates);
+
+        // 后端仍有当前进程的扫描任务时，它比页面缓存更新。
+        // 页面切换不会重启 Rust 任务；这里重新接上即可。
+        if (scanState.status === 'completed') {
+          if (scanState.report) {
+            report = { ...scanState.report, isAdmin: drive.isAdmin };
+          }
+          if (scanState.candidates) {
+            candidates = scanState.candidates;
+            candidatesLoaded = true;
+            const available = new Set(candidates.map((candidate) => candidate.id));
+            verdicts = Object.fromEntries(
+              Object.entries(verdicts).filter(([id]) => available.has(id)),
+            );
+          }
+        } else if (scanState.status === 'running') {
+          if (!report && scanState.report) {
+            report = { ...scanState.report, isAdmin: drive.isAdmin };
+          }
+          if (!candidatesLoaded && scanState.candidates) {
+            candidates = scanState.candidates;
+            candidatesLoaded = true;
+          }
+        }
 
         set({
           appInfo,
           drive,
           history,
           report,
-          candidates: cachedCandidates?.candidates ?? [],
-          verdicts: cachedCandidates?.verdicts ?? {},
-          candidatesLoaded: Boolean(cachedCandidates),
+          candidates,
+          verdicts,
+          candidatesLoaded,
           selectedRuleIds: report ? defaultSelectedRuleIds(report) : [],
           ready: true,
           isDesktop: isTauriRuntime(),
           error: null,
         });
+        applyScanSnapshot(scanState, { preserveVerdicts: true });
+
+        if (scanState.status === 'running') {
+          const generation = ++scanPollGeneration;
+          await pollUntilTerminal(scanState, generation);
+          return;
+        }
 
         // 只有首次运行，或上次扫描已超过自动刷新期限时才自动扫描。
         // 页面间跳转和普通重新打开都会优先复用本机缓存。
-        const needsAutoScan = !report || !isScanFresh(report.scannedAt);
+        const currentReport = get().report;
+        const needsAutoScan =
+          scanState.status === 'idle' &&
+          (!currentReport || !isScanFresh(currentReport.scannedAt));
         const alreadyAttempted = hasAttemptedAutoScan(
           appInfo.version,
           appInfo.sessionId,
@@ -219,121 +407,30 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           await get().scanAll();
         }
       } catch (error) {
-        set({ ready: true, error: getErrorMessage(error) });
+        set({
+          ready: true,
+          error: getErrorMessage(error),
+          scanning: false,
+          scanLabel: '',
+          scanStatus: get().scanning ? 'failed' : get().scanStatus,
+        });
+        cancelRequested = false;
       }
     })();
 
     return bootstrapPromise;
   },
   scanAll: async () => {
-    if (get().scanning || get().cleaning) {
-      return;
-    }
-
-    cancelRequested = false;
-    set({
-      scanning: true,
-      error: null,
-      scanLabel: '正在准备扫描…',
-      scanCurrent: 0,
-      scanTotal: 0,
-    });
-
-    try {
-      await apiBeginScan();
-      const report = await apiScanCleanup();
-      const appInfo = get().appInfo;
-
-      set({
-        report,
-        selectedRuleIds: defaultSelectedRuleIds(report),
-      });
-      persistReport(report, appInfo);
-
-      if (cancelRequested) {
-        return;
-      }
-
-      const candidates = await apiScanAiCandidates();
-
-      if (cancelRequested) {
-        return;
-      }
-
-      set({
-        candidates,
-        selectedCandidateIds: [],
-        verdicts: {},
-        candidatesLoaded: true,
-      });
-      persistCandidates(get().appInfo, candidates, {});
-
-      try {
-        const drive = await apiGetDriveInfo();
-        set({ drive });
-      } catch {
-        // 容量刷新失败不影响清理建议结果。
-      }
-    } catch (error) {
-      const message = getErrorMessage(error);
-      if (message !== 'SCAN_CANCELLED' && !cancelRequested) {
-        set({ error: message });
-      }
-    } finally {
-      set({
-        scanning: false,
-        scanLabel: '',
-        scanCurrent: 0,
-        scanTotal: 0,
-      });
-      cancelRequested = false;
-    }
+    await beginScan('full');
   },
   scanOnlyCandidates: async () => {
-    if (get().scanning || get().cleaning) {
+    await beginScan('candidates');
+  },
+  cancelScan: () => {
+    if (!get().scanning) {
       return;
     }
 
-    cancelRequested = false;
-    set({
-      scanning: true,
-      error: null,
-      scanLabel: '正在查找 AI 候选项目',
-      scanCurrent: 0,
-      scanTotal: 0,
-    });
-
-    try {
-      await apiBeginScan();
-      const candidates = await apiScanAiCandidates();
-
-      if (cancelRequested) {
-        return;
-      }
-
-      set({
-        candidates,
-        selectedCandidateIds: [],
-        verdicts: {},
-        candidatesLoaded: true,
-      });
-      persistCandidates(get().appInfo, candidates, {});
-    } catch (error) {
-      const message = getErrorMessage(error);
-      if (message !== 'SCAN_CANCELLED' && !cancelRequested) {
-        set({ error: message });
-      }
-    } finally {
-      set({
-        scanning: false,
-        scanLabel: '',
-        scanCurrent: 0,
-        scanTotal: 0,
-      });
-      cancelRequested = false;
-    }
-  },
-  cancelScan: () => {
     cancelRequested = true;
     set({ scanLabel: '正在停止扫描…' });
     void apiCancelScan().catch(() => {
@@ -586,10 +683,9 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 }));
 
 export function resetCleanupStore() {
-  unsubscribeProgress?.();
-  unsubscribeProgress = null;
   bootstrapPromise = null;
   cancelRequested = false;
+  scanPollGeneration += 1;
   clearScanCaches();
   useCleanup.setState(DATA_RESET);
 }

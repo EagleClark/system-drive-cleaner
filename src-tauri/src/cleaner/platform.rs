@@ -65,8 +65,17 @@ pub fn env_path(name: &str) -> Option<PathBuf> {
 /// 统一为反斜杠并转为小写。不存在或无权访问的路径不会因此失败。
 pub fn normalize_for_compare(path: &Path) -> String {
   let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-  let mut text = resolved.to_string_lossy().replace('/', "\\");
+  normalize_text(&resolved.to_string_lossy())
+}
 
+/// 只做字符串层面的规范化，不访问文件系统。适用于已经确认不经过重解析点的
+/// 扫描路径（例如 AppData 下的候选扫描），避免对每个目录都执行一次 canonicalize。
+pub fn normalize_lexical(path: &Path) -> String {
+  normalize_text(&path.to_string_lossy())
+}
+
+fn normalize_text(input: &str) -> String {
+  let mut text = input.replace('/', "\\");
   if let Some(stripped) = text.strip_prefix(r"\\?\") {
     text = stripped.to_string();
   }
@@ -80,21 +89,23 @@ pub fn normalize_for_compare(path: &Path) -> String {
   .to_lowercase()
 }
 
-pub fn is_reparse_point(path: &Path) -> bool {
+pub fn metadata_is_reparse_point(metadata: &fs::Metadata) -> bool {
   #[cfg(windows)]
   {
     use std::os::windows::fs::MetadataExt;
-    return fs::symlink_metadata(path)
-      .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-      .unwrap_or(false);
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
   }
 
   #[cfg(not(windows))]
   {
-    fs::symlink_metadata(path)
-      .map(|metadata| metadata.file_type().is_symlink())
-      .unwrap_or(false)
+    metadata.file_type().is_symlink()
   }
+}
+
+pub fn is_reparse_point(path: &Path) -> bool {
+  fs::symlink_metadata(path)
+    .map(|metadata| metadata_is_reparse_point(&metadata))
+    .unwrap_or(false)
 }
 
 /// `ancestor` 是否等于 `descendant` 或为其上级目录。两者都应是规范化的比较字符串。

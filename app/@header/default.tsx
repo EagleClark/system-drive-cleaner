@@ -10,6 +10,7 @@ import { usePathname } from 'next/navigation';
 import { ROUTER_MAP } from '../lib/constant';
 import { formatBytes } from '../lib/format';
 import { useCleanup } from '../lib/store/cleanup';
+import { AppLink } from '../components/AppLink';
 
 export default function Header() {
   const pathname = usePathname();
@@ -46,11 +47,16 @@ export default function Header() {
 
       <div className="app-header-actions">
         {scanning ? (
-          <span className="app-header-scan-state">
+          <AppLink
+            href="/scan"
+            className="app-header-scan-state"
+            title="查看扫描清单"
+            data-testid="scan-status-link"
+          >
             <LoadingOutlined spin />
             <span className="app-header-scan-label">{scanLabel || '正在扫描…'}</span>
             {scanTotal > 0 ? <span className="app-header-scan-count">{scanCurrent}/{scanTotal}</span> : null}
-          </span>
+          </AppLink>
         ) : (
           <span className="app-header-drive">
             <HddOutlined />

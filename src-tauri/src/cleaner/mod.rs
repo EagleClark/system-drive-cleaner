@@ -5,34 +5,16 @@ pub mod llm;
 pub mod platform;
 pub mod rules;
 pub mod scan;
+pub mod scan_job;
 pub mod types;
 
 use candidates::CandidateStore;
+use scan_job::{ScanManager, ScanMode};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use types::{
-  AiCandidate, AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig, ScanProgress,
-  ScanReport,
+  AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig, ScanStateSnapshot,
 };
-
-#[derive(Clone, Default)]
-pub struct ScanCancel(Arc<AtomicBool>);
-
-impl ScanCancel {
-  pub fn reset(&self) {
-    self.0.store(false, Ordering::SeqCst);
-  }
-
-  pub fn cancel(&self) {
-    self.0.store(true, Ordering::SeqCst);
-  }
-
-  pub fn flag(&self) -> Arc<AtomicBool> {
-    self.0.clone()
-  }
-}
 
 fn history_mode(result: &CleanResult) -> String {
   let mut modes: Vec<&str> = result.items.iter().map(|item| item.mode.as_str()).collect();
@@ -73,78 +55,37 @@ pub fn get_drive_info() -> Result<DriveInfo, String> {
 }
 
 #[tauri::command]
-pub fn begin_scan(cancel: State<'_, ScanCancel>) {
-  cancel.reset();
+pub fn get_scan_state(manager: State<'_, ScanManager>) -> ScanStateSnapshot {
+  manager.snapshot()
 }
 
 #[tauri::command]
-pub fn cancel_scan(cancel: State<'_, ScanCancel>) {
-  cancel.cancel();
+pub fn start_scan(
+  app: AppHandle,
+  manager: State<'_, ScanManager>,
+  mode: Option<String>,
+) -> Result<ScanStateSnapshot, String> {
+  let mode = ScanMode::parse(mode)?;
+  Ok(manager.start(app, mode))
 }
 
 #[tauri::command]
-pub async fn scan_cleanup(app: AppHandle) -> Result<ScanReport, String> {
-  let cancel = app.state::<ScanCancel>().flag();
-
-  tauri::async_runtime::spawn_blocking(move || {
-    scan::scan_cleanup_sync(&cancel, |current, total, label| {
-      let _ = app.emit(
-        "scan-progress",
-        ScanProgress {
-          phase: "rules".into(),
-          current,
-          total,
-          label: label.into(),
-        },
-      );
-    })
-  })
-  .await
-  .map_err(|error| format!("扫描任务失败：{error}"))?
+pub fn cancel_scan(manager: State<'_, ScanManager>) {
+  manager.cancel();
 }
 
 #[tauri::command]
-pub async fn scan_ai_candidates(app: AppHandle) -> Result<Vec<AiCandidate>, String> {
-  let cancel = app.state::<ScanCancel>().flag();
-  let progress_app = app.clone();
-  let candidates = tauri::async_runtime::spawn_blocking(move || {
-    let _ = progress_app.emit(
-      "scan-progress",
-      ScanProgress {
-        phase: "candidates".into(),
-        current: 0,
-        total: 1,
-        label: "正在查找 AI 候选项目".into(),
-      },
-    );
+pub async fn clean_rules(
+  manager: State<'_, ScanManager>,
+  rule_ids: Vec<String>,
+  permanent: bool,
+) -> Result<CleanResult, String> {
+  let manager = manager.inner().clone();
 
-    let candidates = candidates::scan_candidates_sync(&cancel)?;
-
-    let _ = progress_app.emit(
-      "scan-progress",
-      ScanProgress {
-        phase: "candidates".into(),
-        current: 1,
-        total: 1,
-        label: "AI 候选扫描完成".into(),
-      },
-    );
-
-    Ok::<Vec<AiCandidate>, String>(candidates)
-  })
-  .await
-  .map_err(|error| format!("候选项目扫描失败：{error}"))??;
-
-  app.state::<CandidateStore>().replace(candidates.clone());
-
-  Ok(candidates)
-}
-
-#[tauri::command]
-pub async fn clean_rules(rule_ids: Vec<String>, permanent: bool) -> Result<CleanResult, String> {
   tauri::async_runtime::spawn_blocking(move || {
     let mut result = clean::clean_rules(&rule_ids, permanent)?;
     record_history("rules", &mut result);
+    manager.apply_rule_clean_result(&result);
     Ok::<CleanResult, String>(result)
   })
   .await
@@ -161,8 +102,10 @@ pub async fn clean_candidates(
 
   tauri::async_runtime::spawn_blocking(move || {
     let store = task_app.state::<CandidateStore>();
+    let manager = task_app.state::<ScanManager>().inner().clone();
     let mut result = candidates::clean_candidates(&store, &candidate_ids, permanent)?;
     record_history("ai", &mut result);
+    manager.remove_candidates(&candidate_ids);
     Ok::<CleanResult, String>(result)
   })
   .await

@@ -2,24 +2,26 @@ import { isTauriRuntime } from '../desktop';
 import {
   DEMO_APP_INFO,
   DEMO_DRIVE,
-  demoCandidates,
   demoCleanCandidates,
   demoCleanRules,
   demoClearHistory,
   demoHistory,
-  demoScanReport,
   demoVerdicts,
 } from '../demo/demoData';
+import {
+  demoCancelScan,
+  demoGetScanState,
+  demoStartScan,
+} from '../demo/demoScan';
 import type {
-  AiCandidate,
   AiVerdict,
   AppInfo,
   CleanResult,
   DriveInfo,
   HistoryEntry,
   LlmConfig,
-  ScanProgress,
-  ScanReport,
+  ScanJobMode,
+  ScanStateSnapshot,
 } from '../types';
 
 async function invokeDesktop<T>(
@@ -44,30 +46,26 @@ export async function apiGetDriveInfo(): Promise<DriveInfo> {
   return { ...DEMO_DRIVE };
 }
 
-export async function apiScanCleanup(): Promise<ScanReport> {
+export async function apiStartScan(mode: ScanJobMode): Promise<ScanStateSnapshot> {
   if (isTauriRuntime()) {
-    return invokeDesktop<ScanReport>('scan_cleanup');
+    return invokeDesktop<ScanStateSnapshot>('start_scan', { mode });
   }
-  return demoScanReport();
+  return demoStartScan(mode);
 }
 
-export async function apiBeginScan(): Promise<void> {
+export async function apiGetScanState(): Promise<ScanStateSnapshot> {
   if (isTauriRuntime()) {
-    await invokeDesktop<void>('begin_scan');
+    return invokeDesktop<ScanStateSnapshot>('get_scan_state');
   }
+  return demoGetScanState();
 }
 
 export async function apiCancelScan(): Promise<void> {
   if (isTauriRuntime()) {
     await invokeDesktop<void>('cancel_scan');
+    return;
   }
-}
-
-export async function apiScanAiCandidates(): Promise<AiCandidate[]> {
-  if (isTauriRuntime()) {
-    return invokeDesktop<AiCandidate[]>('scan_ai_candidates');
-  }
-  return demoCandidates();
+  demoCancelScan();
 }
 
 export async function apiCleanRules(
@@ -154,17 +152,4 @@ export async function apiOpenExternal(url: string): Promise<void> {
   }
 
   window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-export async function subscribeScanProgress(
-  handler: (progress: ScanProgress) => void,
-): Promise<() => void> {
-  if (!isTauriRuntime()) {
-    return () => {};
-  }
-
-  const { listen } = await import('@tauri-apps/api/event');
-  return listen<ScanProgress>('scan-progress', (event) => {
-    handler(event.payload);
-  });
 }

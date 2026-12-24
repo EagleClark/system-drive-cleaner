@@ -478,6 +478,14 @@ summary:focus-visible {
 
 .app-header-scan-state {
   color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 160ms ease;
+}
+
+.app-header-scan-state:hover {
+  background: var(--accent-soft);
 }
 
 .app-header-scan-label {
@@ -1573,6 +1581,20 @@ summary:focus-visible {
 .page-scan-copy {
   flex: 1;
   min-width: 0;
+}
+
+.page-scan-link {
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.page-scan-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .page-scan-stop {
@@ -3275,6 +3297,290 @@ summary:focus-visible {
   border-top: 1px solid var(--line);
 }
 
+/* Scan task page */
+
+.scan-job-panel {
+  padding: 24px 26px;
+}
+
+.scan-job-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.scan-job-top h2 {
+  margin: 2px 0 4px;
+  font-size: 22px;
+}
+
+.scan-job-description {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.scan-job-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.scan-job-status.is-running,
+.scan-job-status.is-completed {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.scan-job-status.is-cancelled {
+  color: var(--caution);
+  background: var(--caution-soft);
+  border-color: var(--caution-line);
+}
+
+.scan-job-status.is-failed {
+  color: var(--risky);
+  background: var(--risky-soft);
+  border-color: var(--risky-line);
+}
+
+.scan-job-progress {
+  margin-top: 20px;
+}
+
+.scan-job-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 8px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.scan-job-progress-head strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.scan-job-progress-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.scan-job-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent-2));
+  transition: width 220ms ease;
+}
+
+.scan-job-progress-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.scan-job-progress-foot span:first-child {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.scan-job-now,
+.scan-job-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 15px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.scan-job-now {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+
+.scan-job-error {
+  color: var(--risky);
+  background: var(--risky-soft);
+  border: 1px solid var(--risky-line);
+}
+
+.scan-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.scan-job-note {
+  margin: 13px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.scan-checklist {
+  margin-top: 18px;
+  padding: 22px 24px 8px;
+}
+
+.scan-checklist-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+.scan-checklist-head h2 {
+  margin: 2px 0 0;
+  font-size: 19px;
+}
+
+.scan-checklist-count {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.scan-checklist-list {
+  margin-top: 4px;
+}
+
+.scan-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 6px;
+  border-top: 1px solid var(--line);
+}
+
+.scan-item:first-child {
+  border-top: 0;
+}
+
+.scan-item.is-running {
+  background: var(--accent-soft);
+  border-radius: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.scan-item-index {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 17px;
+}
+
+.scan-item.is-running .scan-item-index,
+.scan-item.is-done .scan-item-index {
+  color: var(--accent);
+}
+
+.scan-item.is-cancelled .scan-item-index {
+  color: var(--caution);
+}
+
+.scan-item.is-failed .scan-item-index {
+  color: var(--risky);
+}
+
+.scan-item-main {
+  min-width: 0;
+}
+
+.scan-item-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.scan-item-pending .scan-item-title {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.scan-item.is-cancelled .scan-item-title,
+.scan-item.is-failed .scan-item-title {
+  color: var(--ink-2);
+}
+
+.scan-item-group {
+  padding: 2px 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.scan-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.scan-item-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.scan-item-result strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.scan-item-pending {
+  color: var(--muted);
+}
+
 /* Responsive */
 
 @media (max-width: 1180px) {
@@ -3401,6 +3707,35 @@ summary:focus-visible {
 
   .app-header-scan-state {
     gap: 4px;
+  }
+
+  .page-scan-strip {
+    flex-wrap: wrap;
+  }
+
+  .scan-job-top {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scan-checklist-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .scan-item {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .scan-item-result {
+    grid-column: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    text-align: left;
+    white-space: normal;
   }
 
   .app-header-heading {

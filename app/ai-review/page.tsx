@@ -93,6 +93,7 @@ export default function AiReviewPage() {
           title={PAGE_TITLE}
           description={PAGE_DESCRIPTION}
         />
+        <ScanStrip />
         <LoadingPanel label={scanning ? scanLabel || '正在寻找候选项…' : '正在读取本机候选项…'} />
       </div>
     );

@@ -1,16 +1,17 @@
 use crate::cleaner::clean::{delete_tree, recycle_entry, FailureSink};
 use crate::cleaner::platform::{
-  env_path, is_critical_or_ancestor, is_reparse_point, is_within, modified_millis,
-  normalize_for_compare, now_millis, path_is_same_or_ancestor,
+  env_path, is_critical_or_ancestor, is_reparse_point, is_within, metadata_is_reparse_point,
+  modified_millis, normalize_for_compare, normalize_lexical, now_millis, path_is_same_or_ancestor,
 };
 use crate::cleaner::rules::{all_rules, expand_rule_paths};
 use crate::cleaner::scan::measure_paths_with_cancel;
 use crate::cleaner::types::{AiCandidate, CleanMethod, CleanResult, CleanedItemResult};
+use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
 const CACHE_MIN_AGE_DAYS: u64 = 30;
@@ -53,7 +54,7 @@ impl CandidateStore {
 }
 
 fn stable_id(path: &Path) -> String {
-  let normalized = normalize_for_compare(path);
+  let normalized = normalize_lexical(path);
   let mut hash = 0xcbf2_9ce4_8422_2325u64;
 
   for byte in normalized.as_bytes() {
@@ -82,24 +83,27 @@ fn looks_like_cache_name(name: &str) -> bool {
     || lower.ends_with("_old")
 }
 
-fn builtin_cache_roots() -> Vec<String> {
-  let mut roots = Vec::new();
+fn builtin_cache_roots() -> &'static [String] {
+  static ROOTS: OnceLock<Vec<String>> = OnceLock::new();
+  ROOTS.get_or_init(|| {
+    let mut roots = Vec::new();
 
-  for rule in all_rules() {
-    if !rule.cleanable || rule.method == CleanMethod::RecycleBin {
-      continue;
+    for rule in all_rules() {
+      if !rule.cleanable || rule.method == CleanMethod::RecycleBin {
+        continue;
+      }
+
+      for path in expand_rule_paths(rule) {
+        roots.push(normalize_lexical(&path));
+      }
     }
 
-    for path in expand_rule_paths(rule) {
-      roots.push(normalize_for_compare(&path));
-    }
-  }
-
-  roots
+    roots
+  })
 }
 
 fn is_under_any(path: &Path, roots: &[String]) -> bool {
-  let normalized = normalize_for_compare(path);
+  let normalized = normalize_lexical(path);
   roots
     .iter()
     .any(|root| path_is_same_or_ancestor(root, &normalized))
@@ -145,7 +149,7 @@ impl CandidateCollector {
     Self {
       candidates: Vec::new(),
       seen: HashSet::new(),
-      builtin_roots: builtin_cache_roots(),
+      builtin_roots: builtin_cache_roots().to_vec(),
       now: now_millis(),
     }
   }
@@ -161,7 +165,7 @@ impl CandidateCollector {
     modified_at: u64,
     extension: Option<String>,
   ) {
-    let normalized = normalize_for_compare(path);
+    let normalized = normalize_lexical(path);
     if !self.seen.insert(normalized) {
       return;
     }
@@ -209,11 +213,11 @@ fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector, can
       }
 
       let path = entry.path();
-      let Ok(metadata) = fs::symlink_metadata(&path) else {
+      let Ok(metadata) = entry.metadata() else {
         continue;
       };
 
-      if !metadata.is_dir() || is_reparse_point(&path) {
+      if !metadata.is_dir() || metadata_is_reparse_point(&metadata) {
         continue;
       }
 
@@ -304,11 +308,11 @@ fn collect_large_file_candidates(
       }
 
       let path = entry.path();
-      let Ok(metadata) = fs::symlink_metadata(&path) else {
+      let Ok(metadata) = entry.metadata() else {
         continue;
       };
 
-      if is_reparse_point(&path) {
+      if metadata_is_reparse_point(&metadata) {
         continue;
       }
 
@@ -357,19 +361,28 @@ fn collect_large_file_candidates(
 }
 
 fn finish_candidates(cache: Vec<AiCandidate>, files: Vec<AiCandidate>) -> Vec<AiCandidate> {
-  let mut cache = cache;
+  let mut cache = dedupe_candidates(cache);
   cache.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   cache.truncate(CACHE_CANDIDATE_LIMIT);
 
-  let mut files = files;
+  let mut files = dedupe_candidates(files);
   files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   files.truncate(FILE_CANDIDATE_LIMIT);
 
   let mut combined = cache;
   combined.extend(files);
+  let mut combined = dedupe_candidates(combined);
   combined.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   combined.truncate(TOTAL_CANDIDATE_LIMIT);
   combined
+}
+
+fn dedupe_candidates(candidates: Vec<AiCandidate>) -> Vec<AiCandidate> {
+  let mut seen = HashSet::new();
+  candidates
+    .into_iter()
+    .filter(|candidate| seen.insert(candidate.id.clone()))
+    .collect()
 }
 
 /// 从 AppData 中寻找长期未变化的大缓存/日志，以及 Downloads/Desktop 中
@@ -379,32 +392,44 @@ pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, Str
     return Err("SCAN_CANCELLED".into());
   }
 
-  let mut all = CandidateCollector::new();
-
-  for variable in ["LOCALAPPDATA", "APPDATA"] {
-    if let Some(base) = env_path(variable) {
-      collect_cache_candidates(&base, &mut all, cancel);
-    }
-
-    if cancel.load(Ordering::Relaxed) {
-      return Err("SCAN_CANCELLED".into());
-    }
-  }
-
-  let mut file_collector = CandidateCollector::new();
-
-  if let Some(profile) = env_path("USERPROFILE") {
-    for child in ["Downloads", "Desktop"] {
-      collect_large_file_candidates(&profile.join(child), &mut file_collector, cancel);
-    }
-  }
+  let cache_bases: Vec<PathBuf> = ["LOCALAPPDATA", "APPDATA"]
+    .iter()
+    .filter_map(|variable| env_path(variable))
+    .collect();
+  let cache_candidates: Vec<AiCandidate> = cache_bases
+    .par_iter()
+    .flat_map_iter(|base| {
+      let mut collector = CandidateCollector::new();
+      collect_cache_candidates(base, &mut collector, cancel);
+      collector.candidates
+    })
+    .collect();
 
   if cancel.load(Ordering::Relaxed) {
     return Err("SCAN_CANCELLED".into());
   }
 
-  let cache_candidates = all.candidates;
-  let file_candidates = file_collector.candidates;
+  let file_roots: Vec<PathBuf> = env_path("USERPROFILE")
+    .map(|profile| {
+      ["Downloads", "Desktop"]
+        .iter()
+        .map(|child| profile.join(child))
+        .collect()
+    })
+    .unwrap_or_default();
+  let file_candidates: Vec<AiCandidate> = file_roots
+    .par_iter()
+    .flat_map_iter(|root| {
+      let mut collector = CandidateCollector::new();
+      collect_large_file_candidates(root, &mut collector, cancel);
+      collector.candidates
+    })
+    .collect();
+
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
+  }
+
   Ok(finish_candidates(cache_candidates, file_candidates))
 }
 

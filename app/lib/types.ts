@@ -59,11 +59,45 @@ export interface ScanReport {
   warnings: string[];
 }
 
-export interface ScanProgress {
-  phase: 'rules' | 'candidates';
-  current: number;
-  total: number;
-  label: string;
+export type ScanJobMode = 'full' | 'candidates';
+
+export type ScanJobStatus =
+  | 'idle'
+  | 'running'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export type ScanItemStatus =
+  | 'pending'
+  | 'running'
+  | 'done'
+  | 'cancelled'
+  | 'failed';
+
+export interface ScanChecklistItem {
+  key: string;
+  title: string;
+  group: 'rules' | 'candidates';
+  risk: RiskLevel | null;
+  status: ScanItemStatus;
+  bytes: number;
+  fileCount: number;
+  durationMs: number;
+}
+
+export interface ScanStateSnapshot {
+  scanId: number;
+  mode: ScanJobMode;
+  status: ScanJobStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  items: ScanChecklistItem[];
+  completedCount: number;
+  totalCount: number;
+  error: string | null;
+  report: ScanReport | null;
+  candidates: AiCandidate[] | null;
 }
 
 export interface CleanedItemResult {

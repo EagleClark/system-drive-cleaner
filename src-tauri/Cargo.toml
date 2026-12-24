@@ -1,6 +1,6 @@
 [package]
 name = "system-drive-cleaner"
-version = "0.1.1"
+version = "0.2.0"
 description = "DriveTidy — Windows C 盘分级清理与 LLM 辅助研判工具"
 authors = ["Eagle Clark"]
 license = "MIT"
@@ -20,6 +20,7 @@ serde_json = "1.0"
 trash = "5.4.2"
 glob = "0.3.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rayon = "1.10"
 windows-sys = { version = "0.59.0", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",
