@@ -227,6 +227,19 @@ export function TreeReviewModal({
   }, [ensureChildren, message, root]);
 
   const busy = bulkLoading || processing || analyzingId !== null;
+  const analyzingNode = analyzingId ? nodes[analyzingId] : undefined;
+  const analyzingTitle = analyzingNode
+    ? analyzingNode.candidate.kind === 'folder'
+      ? `AI 正在研判「${analyzingNode.candidate.name}」的直接子项`
+      : `AI 正在研判「${analyzingNode.candidate.name}」`
+    : 'AI 正在研判…';
+  const analyzingDetail = analyzingNode
+    ? analyzingNode.candidate.kind === 'folder'
+      ? analyzingNode.childrenLoaded
+        ? `本层共 ${analyzingNode.childrenIds.length} 项，本次最多发送前 ${Math.min(analyzingNode.childrenIds.length, TREE_AI_CHILD_LIMIT)} 项，等待模型返回…`
+        : '正在读取直接子项…'
+      : '已发送该文件，等待模型返回…'
+    : '正在准备请求…';
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedNodes = useMemo(
     () =>
@@ -577,10 +590,16 @@ export function TreeReviewModal({
 
           <div className="tree-node-actions">
             <Button
+              className="tree-ai-button"
               size="small"
               icon={<ExperimentOutlined />}
               loading={analyzingId === id}
               disabled={!active || busy}
+              title={
+                isFolder
+                  ? '只研判当前节点的直接子项（最多前 24 大项）'
+                  : '只研判这个文件的元数据'
+              }
               onClick={() => {
                 void analyzeNode(id);
               }}
@@ -589,6 +608,7 @@ export function TreeReviewModal({
               {isFolder ? 'AI 研判子项' : 'AI 研判'}
             </Button>
             <Button
+              className="tree-ignore-button"
               size="small"
               icon={<EyeInvisibleOutlined />}
               disabled={processing || bulkLoading || analyzingId !== null}
@@ -668,6 +688,21 @@ export function TreeReviewModal({
               </Button>
             </div>
           </div>
+
+          {analyzingId ? (
+            <div
+              className="tree-ai-loading"
+              role="status"
+              aria-live="polite"
+              data-testid="tree-ai-loading"
+            >
+              <LoadingOutlined spin />
+              <div>
+                <strong>{analyzingTitle}</strong>
+                <span>{analyzingDetail}</span>
+              </div>
+            </div>
+          ) : null}
 
           <div className="tree-review-note">
             <SafetyCertificateOutlined />

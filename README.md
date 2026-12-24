@@ -2,7 +2,7 @@
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI 兼容或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.5.0**
+当前版本：**v0.5.1**
 
 ![DriveTidy 空间概览](docs/screenshots/overview.png)
 
@@ -64,6 +64,7 @@
   - Downloads / Desktop 中超过 50 MB、至少 14 天未修改的旧安装包、压缩包、映像、日志与转储文件。
 - **大目录按树形逐层研判。** 点击“打开目录树”后按需展开子目录，也可以批量展开到第 1–3 层；每个节点都能单独点击“AI 研判”。目录节点发送它的直接子项（最多前 24 大项），文件节点发送文件本身，模型不会一次性分析整棵树。
 - **深度和广度都由人控制。** 目录树不会自动递归调用模型；只有点击某个节点的 AI 按钮才会发送请求。你可以先看大小和路径，再决定下钻或忽略。
+- **点击后有明确反馈。** 目录树顶部会显示正在研判的节点、本层项目数、本次发送数量和等待模型状态；操作按钮使用更大字号与高对比度样式，研判期间不会只留下一个不易察觉的小图标。
 - **树节点也能处理。** 目录树中的节点可以勾选后移入回收站或永久删除，也可以标记“不处理”；忽略的节点会从后续目录树中隐藏，并在“不处理清单”里恢复。
 - 支持 OpenAI 兼容协议（`/chat/completions`、`/models`）和 Ollama 原生协议（`/api/chat`、`/api/tags`）。
 - 模型返回“建议清理 / 建议保留 / 需要确认”、置信度、中文理由与风险等级。
@@ -189,7 +190,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
 - **性能**：25 个规则任务与 AI 候选查找并行；目录枚举复用 Windows 目录项元数据，避免重复读取；候选路径使用不访问文件系统的快速规范化；删除普通文件按目录深度并行执行。目录树按需展开，只测量当前展开层级的子项；AI 请求只针对被点击节点及其直接子项。
 - **可靠性**：静态页面之间的导航使用整页跳转，避免 Tauri WebView2 中客户端路由偶发无法提交的问题；页面跳转通过后台扫描状态与本机缓存恢复。
 - **浏览器演示模式**（`app/lib/demo`）：`pnpm dev` / `pnpm start` 在普通浏览器中提供示例数据，用于界面预览和 E2E 测试；不会读取或修改本机文件。桌面端始终使用 Rust 真实扫描。
-- **测试**（`tests/`）：Vitest 单元 / 集成测试覆盖格式化、规则、LLM 配置、模型列表、忽略清单、目录树下钻与单节点研判、演示扫描任务、扫描清单与页面流程；Playwright E2E 覆盖导航、主题、布局、扫描清单、清理确认、模型选择、目录树下钻、清理与 AI 研判流程。
+- **测试**（`tests/`）：Vitest 单元 / 集成测试覆盖格式化、规则、LLM 配置、模型列表、忽略清单、目录树下钻、单节点研判与加载状态、演示扫描任务、扫描清单与页面流程；Playwright E2E 覆盖导航、主题、布局、扫描清单、清理确认、模型选择、目录树下钻、清理与 AI 研判流程。
 
 ## 开发
 
@@ -241,7 +242,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 
 当前基线：
 
-- Vitest：35 项通过；
+- Vitest：36 项通过；
 - Playwright：11 项通过；
 - Rust：48 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
@@ -256,7 +257,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/DriveTidy_0.5.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DriveTidy_0.5.1_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -264,8 +265,8 @@ src-tauri/target/release/bundle/nsis/DriveTidy_0.5.0_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.5.1
+git push origin v0.5.1
 ```
 
 ## 已知限制
@@ -302,6 +303,12 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求 OpenAI 兼容接口的 `/models` 或 Ollama 的 `/api/tags`，不会上传任何本机文件数据。
+
+## v0.5.1 更新摘要
+
+1. **目录树 AI 研判加载反馈**：弹窗顶部新增加载状态条，显示当前研判的节点、本层项目数、本次最多发送的项目数，以及等待模型返回的状态。
+2. **按钮可读性**：目录树操作按钮增大字号、提高字重和对比度，并在研判期间保持可辨认的禁用状态。
+3. **测试补充**：新增目录树 AI 研判加载状态测试，确认提示在请求期间出现、完成后清除。
 
 ## v0.5.0 更新摘要
 

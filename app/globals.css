@@ -2614,6 +2614,39 @@ summary:focus-visible {
   color: var(--accent);
 }
 
+.tree-ai-loading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+}
+
+.tree-ai-loading > .anticon {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--accent);
+  font-size: 16px;
+}
+
+.tree-ai-loading strong {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tree-ai-loading span {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 .tree-scroll {
   max-height: 48vh;
   min-height: 140px;
@@ -2761,9 +2794,38 @@ summary:focus-visible {
 }
 
 .tree-node-actions .ant-btn {
-  height: 25px;
-  padding: 0 7px;
-  font-size: 10px;
+  height: 28px;
+  padding: 0 9px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tree-node-actions .ant-btn:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.tree-node-actions .tree-ai-button:not(:disabled) {
+  color: var(--accent-2);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.tree-node-actions .tree-ai-button:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.tree-node-actions .ant-btn:disabled {
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border-color: var(--line);
+  opacity: 1;
 }
 
 .tree-children {
