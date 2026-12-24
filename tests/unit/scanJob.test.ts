@@ -51,6 +51,20 @@ describe('演示模式扫描任务', () => {
     expect(demoGetScanState().report?.scannedAt).toBe(scannedAt);
   });
 
+  it('未开启 AI 研判时只生成清理建议清单', async () => {
+    const initial = demoStartScan('rules');
+    expect(initial.items).toHaveLength(CLEANUP_RULES.length);
+    expect(initial.items.some((item) => item.key === 'ai-candidates')).toBe(false);
+
+    await vi.waitFor(
+      () => {
+        expect(demoGetScanState().status).toBe('completed');
+      },
+      { timeout: 4_000 },
+    );
+    expect(demoGetScanState().report).not.toBeNull();
+  });
+
   it('可以中途停止扫描', async () => {
     demoStartScan('full');
     await vi.waitFor(

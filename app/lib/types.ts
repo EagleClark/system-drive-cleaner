@@ -59,7 +59,7 @@ export interface ScanReport {
   warnings: string[];
 }
 
-export type ScanJobMode = 'full' | 'candidates';
+export type ScanJobMode = 'full' | 'rules' | 'candidates';
 
 export type ScanJobStatus =
   | 'idle'

@@ -24,6 +24,7 @@ import {
   formatDuration,
 } from '../lib/format';
 import { useCleanup } from '../lib/store/cleanup';
+import { isLlmActive, useLlm } from '../lib/store/llm';
 import type {
   ScanChecklistItem,
   ScanItemStatus,
@@ -101,6 +102,9 @@ export default function ScanPage() {
   const scanAll = useCleanup((state) => state.scanAll);
   const scanOnlyCandidates = useCleanup((state) => state.scanOnlyCandidates);
   const cancelScan = useCleanup((state) => state.cancelScan);
+  const llmConfig = useLlm((state) => state.config);
+  const llmEnabled = useLlm((state) => state.enabled);
+  const llmActive = isLlmActive(llmConfig, llmEnabled);
 
   if (!ready) {
     return (
@@ -126,6 +130,12 @@ export default function ScanPage() {
   const activeText = runningTitles.length > 0
     ? runningTitles.slice(0, 3).join('、')
     : scanLabel || '正在准备扫描…';
+  const scanModeDescription =
+    scanMode === 'candidates'
+      ? '本次只查找 AI 候选，不重新扫描清理建议。'
+      : scanMode === 'rules'
+        ? '扫描清理建议。AI 研判未开启，本次不查找 AI 候选。'
+        : '完整扫描清理建议，并同时查找 AI 候选。';
 
   return (
     <div className="app-page scan-page" data-testid="scan-page">
@@ -139,7 +149,11 @@ export default function ScanPage() {
         <EmptyState
           icon={<ThunderboltOutlined />}
           title="当前进程还没有扫描任务"
-          description="完整扫描会逐项检查清理建议，同时查找 AI 候选。扫描一旦开始，就会在后台持续运行。"
+          description={
+            llmActive
+              ? '完整扫描会逐项检查清理建议，同时查找 AI 候选。扫描一旦开始，就会在后台持续运行。'
+              : '当前 AI 研判未开启，扫描只检查清理建议。配置模型后可再查找 AI 候选。扫描一旦开始，就会在后台持续运行。'
+          }
           action={
             <Button
               type="primary"
@@ -160,11 +174,7 @@ export default function ScanPage() {
               <div>
                 <div className="panel-kicker">BACKGROUND SCAN · RUST</div>
                 <h2>扫描任务</h2>
-                <p className="scan-job-description">
-                  {scanMode === 'candidates'
-                    ? '本次只查找 AI 候选，不重新扫描清理建议。'
-                    : '完整扫描清理建议，并同时查找 AI 候选。'}
-                </p>
+                <p className="scan-job-description">{scanModeDescription}</p>
               </div>
               <span className={`scan-job-status is-${scanStatus}`} data-testid="scan-job-status">
                 {running ? <LoadingOutlined spin /> : null}
@@ -239,16 +249,22 @@ export default function ScanPage() {
                   >
                     重新扫描
                   </Button>
-                  <Button
-                    icon={<ThunderboltOutlined />}
-                    disabled={cleaning}
-                    onClick={() => {
-                      void scanOnlyCandidates();
-                    }}
-                    data-testid="scan-page-candidates"
-                  >
-                    仅查找 AI 候选
-                  </Button>
+                  {llmActive ? (
+                    <Button
+                      icon={<ThunderboltOutlined />}
+                      disabled={cleaning}
+                      onClick={() => {
+                        void scanOnlyCandidates();
+                      }}
+                      data-testid="scan-page-candidates"
+                    >
+                      仅查找 AI 候选
+                    </Button>
+                  ) : (
+                    <AppLink href="/settings" className="action-link action-link-ghost">
+                      配置 AI 研判 <ArrowRightOutlined />
+                    </AppLink>
+                  )}
                 </>
               )}
               {report ? (

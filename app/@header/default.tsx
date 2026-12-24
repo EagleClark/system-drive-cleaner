@@ -11,6 +11,7 @@ import { ROUTER_MAP } from '../lib/constant';
 import { formatBytes } from '../lib/format';
 import { useCleanup } from '../lib/store/cleanup';
 import { AppLink } from '../components/AppLink';
+import { isLlmActive, useLlm } from '../lib/store/llm';
 
 export default function Header() {
   const pathname = usePathname();
@@ -22,6 +23,9 @@ export default function Header() {
   const scanTotal = useCleanup((state) => state.scanTotal);
   const drive = useCleanup((state) => state.drive);
   const ready = useCleanup((state) => state.ready);
+  const llmConfig = useLlm((state) => state.config);
+  const llmEnabled = useLlm((state) => state.enabled);
+  const llmActive = isLlmActive(llmConfig, llmEnabled);
 
   const percent =
     scanTotal > 0 ? Math.min(100, Math.round((scanCurrent / scanTotal) * 100)) : 0;
@@ -68,7 +72,13 @@ export default function Header() {
           className={`header-scan-button${scanning ? ' is-stop' : ''}`}
           onClick={handleScanAction}
           disabled={!ready || cleaning}
-          title={scanning ? '停止当前扫描' : '重新扫描清理建议与候选项'}
+          title={
+            scanning
+              ? '停止当前扫描'
+              : llmActive
+                ? '重新扫描清理建议与候选项'
+                : '重新扫描清理建议'
+          }
           data-testid="scan-button"
         >
           {scanning ? <StopOutlined /> : <ReloadOutlined />}

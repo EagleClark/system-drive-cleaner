@@ -22,7 +22,7 @@ import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
 import { ScanStrip } from '../components/ScanStrip';
 import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
-import { isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
+import { isLlmActive, isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
 import type { CleanResult, CleanTransport } from '../lib/types';
 
@@ -66,7 +66,8 @@ export default function AiReviewPage() {
 
   const configured = isLlmConfigured(config);
   const llmReady = isLlmReady(config);
-  const canAnalyze = llmEnabled && llmReady;
+  const active = isLlmActive(config, llmEnabled);
+  const canAnalyze = active;
 
   const analyzedCount = useMemo(
     () => candidates.filter((candidate) => verdicts[candidate.id]).length,
@@ -85,7 +86,7 @@ export default function AiReviewPage() {
     [candidates],
   );
 
-  if (!ready || (scanning && candidates.length === 0)) {
+  if (!ready || (active && scanning && candidates.length === 0)) {
     return (
       <div className="app-page">
         <PageIntro
@@ -152,13 +153,13 @@ export default function AiReviewPage() {
           >
             <span className="model-chip-dot" />
             <span>
-              {!llmEnabled
-                ? 'AI 研判已关闭'
-                : !configured
-                  ? '尚未配置模型'
-                  : !llmReady
-                    ? '还差 API Key'
-                    : config.model || '未填写模型'}
+              {!llmReady
+                ? configured
+                  ? '还差 API Key'
+                  : '尚未配置模型'
+                : !llmEnabled
+                  ? 'AI 研判已关闭'
+                  : config.model || '未填写模型'}
             </span>
             <SettingOutlined />
           </AppLink>
@@ -167,25 +168,25 @@ export default function AiReviewPage() {
 
       <ScanStrip />
 
-      {!canAnalyze ? (
+      {!active ? (
         <div className="ai-config-callout reveal">
           <span className="ai-config-icon">
             <SettingOutlined />
           </span>
           <div>
             <strong>
-              {!llmEnabled
-                ? 'AI 研判当前已关闭'
-                : configured
+              {!llmReady
+                ? configured
                   ? '再填一个 API Key，就可以开始研判'
-                  : '配置一个 OpenAI 兼容接口，就能开始研判'}
+                  : '配置一个 OpenAI 兼容接口，就能开始研判'
+                : 'AI 研判当前已关闭'}
             </strong>
             <span>
-              {!llmEnabled
-                ? '你可以在设置中重新开启；关闭时不会向任何模型服务发送数据。'
-                : configured
-                  ? '远程服务通常需要一个 API Key；本地 Ollama 等无需鉴权的接口可以留空。Key 只保存在本机。'
-                  : '支持 DeepSeek、OpenAI 兼容服务，以及 Ollama 等本地模型。API Key 只保存在本机。'}
+              {!llmReady
+                ? configured
+                  ? '远程服务通常需要一个 API Key；本地 Ollama 等无需鉴权的接口可以留空。模型配置完整前，候选查找与 AI 研判都不会开启。'
+                  : '支持 DeepSeek、OpenAI 兼容服务，以及 Ollama 等本地模型。可以先用“获取模型列表”选择模型。'
+                : '你可以在设置中重新开启；关闭时不会查找 AI 候选，也不会向任何模型服务发送数据。'}
             </span>
           </div>
           <AppLink href="/settings" className="action-link action-link-ghost">
@@ -197,16 +198,31 @@ export default function AiReviewPage() {
       <div className="ai-privacy-note reveal">
         <LockOutlined />
         <span>
-          发送给模型的只有文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
+          候选列表来自本地的大小、年龄规则预筛，不调用模型。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
           <code>%USERPROFILE%</code>。不会读取或上传文件内容。
         </span>
       </div>
 
-      {!candidatesLoaded ? (
+      {!active ? (
+        <EmptyState
+          icon={<SettingOutlined />}
+          title={!llmReady ? '先配置模型，再开启 AI 研判' : 'AI 研判当前已关闭'}
+          description={
+            !llmReady
+              ? '模型配置完整之前，候选查找与模型分析不会运行。请在设置中填写接口地址、选择或填写模型，并配置远程服务所需的 API Key。'
+              : '你已在设置中关闭 AI 研判，因此不会查找 AI 候选，也不会向模型发送请求。'
+          }
+          action={
+            <AppLink href="/settings" className="action-link action-link-primary">
+              去设置 <ArrowRightOutlined />
+            </AppLink>
+          }
+        />
+      ) : !candidatesLoaded ? (
         <EmptyState
           icon={<FileSearchOutlined />}
           title="AI 候选列表尚未加载"
-          description="应用重启后，候选列表需要在本次运行中重新查找。只会扫描 AI 候选，不会重新扫描清理建议。"
+          description="模型已就绪。点击查找 AI 候选；只会扫描候选，不会重新扫描清理建议。"
           action={
             <Button
               type="primary"
@@ -228,7 +244,7 @@ export default function AiReviewPage() {
             <div className="panel-kicker">CANDIDATES</div>
             <h2>先让模型替你排一遍优先级</h2>
             <p>
-              这些项目要么长期未变化，要么体积较大。模型会给出“清理 / 保留 / 待确认”建议，
+              这些项目由本地大小、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
               但不会替你勾选或删除任何内容。
             </p>
           </div>

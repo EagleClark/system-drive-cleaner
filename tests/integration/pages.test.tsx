@@ -34,6 +34,7 @@ describe('空间概览', () => {
     expect(screen.getByTestId('safe-cleanable-bytes')).toHaveTextContent('9.28 GB');
     expect(screen.getByText('本次扫描')).toBeInTheDocument();
     expect(screen.getByText(/还有 3 项/)).toBeInTheDocument();
+    expect(screen.getByText('AI 研判未开启')).toBeInTheDocument();
   });
 });
 
@@ -88,18 +89,33 @@ describe('清理建议', () => {
 });
 
 describe('AI 研判', () => {
-  it('未填写 API Key 时提示配置，填写后可获得建议', async () => {
+  it('模型未配置时保持关闭，配置后可查找候选并研判', async () => {
     const user = userEvent.setup();
     renderWithAntd(<AiReviewPage />);
 
-    expect(screen.getByTestId('ai-analyze-button')).toBeDisabled();
+    expect(screen.queryByTestId('ai-analyze-button')).not.toBeInTheDocument();
     expect(screen.getByText(/再填一个 API Key/)).toBeInTheDocument();
+    expect(screen.getByText('先配置模型，再开启 AI 研判')).toBeInTheDocument();
+    expect(useCleanup.getState().candidatesLoaded).toBe(false);
+
+    await useCleanup.getState().scanOnlyCandidates();
+    expect(useCleanup.getState().scanning).toBe(false);
+    expect(useCleanup.getState().error).toMatch(/配置并启用 AI 模型/);
+    useCleanup.getState().clearError();
 
     useLlm.getState().updateConfig({ apiKey: 'sk-test' });
 
     await waitFor(() => {
-      expect(screen.getByTestId('ai-analyze-button')).toBeEnabled();
+      expect(screen.getByTestId('ai-scan-candidates')).toBeInTheDocument();
     });
+
+    await user.click(screen.getByTestId('ai-scan-candidates'));
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('ai-analyze-button')).toBeEnabled();
+      },
+      { timeout: 3_000 },
+    );
 
     await user.click(screen.getByTestId('ai-analyze-button'));
 
@@ -124,15 +140,29 @@ describe('清理记录与设置', () => {
 
     expect(screen.getByTestId('llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
     expect(screen.getByTestId('llm-test-button')).toBeDisabled();
+    expect(screen.getByTestId('llm-enabled')).toBeDisabled();
 
     await user.type(screen.getByTestId('llm-api-key'), 'sk-local-test');
 
     await waitFor(() => {
       expect(screen.getByTestId('llm-test-button')).toBeEnabled();
+      expect(screen.getByTestId('llm-enabled')).not.toBeDisabled();
     });
 
     const stored = JSON.parse(window.localStorage.getItem('drivetidy-llm') ?? '{}');
     expect(stored.config.apiKey).toBe('sk-local-test');
+  });
+
+  it('设置页可以获取模型列表', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<SettingsPage />);
+
+    expect(screen.getByTestId('llm-fetch-models')).toBeEnabled();
+    await user.click(screen.getByTestId('llm-fetch-models'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/已获取 4 个模型/)).toBeInTheDocument();
+    });
   });
 
   it('设置与关于页面内容分离', () => {
@@ -150,7 +180,8 @@ describe('清理记录与设置', () => {
 });
 
 describe('扫描清单', () => {
-  it('展示每个清理项目和 AI 候选阶段的状态', () => {
+  it('未开启 AI 研判时只展示清理建议，开启后可展开 AI 候选阶段', async () => {
+    const user = userEvent.setup();
     renderWithAntd(<ScanPage />);
 
     expect(screen.getByTestId('scan-checklist')).toBeInTheDocument();
@@ -158,11 +189,25 @@ describe('扫描清单', () => {
       'data-status',
       'done',
     );
-    expect(screen.getByTestId('scan-item-ai-candidates')).toHaveAttribute(
-      'data-status',
-      'done',
-    );
+    expect(screen.queryByTestId('scan-item-ai-candidates')).not.toBeInTheDocument();
+    expect(screen.getByTestId('scan-page')).toHaveTextContent('AI 研判未开启');
     expect(screen.getByTestId('scan-page')).toHaveTextContent('逐项扫描清单');
+
+    useLlm.getState().updateConfig({ apiKey: 'sk-test' });
+    await waitFor(() => {
+      expect(screen.getByTestId('scan-page-candidates')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('scan-page-start'));
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('scan-item-ai-candidates')).toHaveAttribute(
+          'data-status',
+          'done',
+        );
+      },
+      { timeout: 3_000 },
+    );
   });
 
   it('前端状态重置后可以重新接入仍在运行的 Rust 任务', async () => {

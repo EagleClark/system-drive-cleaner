@@ -5,6 +5,7 @@ import {
   ApiOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CloudDownloadOutlined,
   ExperimentOutlined,
   HistoryOutlined,
   KeyOutlined,
@@ -15,10 +16,10 @@ import {
   StopOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import { App, Button, Input, Switch } from 'antd';
-import { apiLlmTest } from '../lib/api/cleaner';
+import { App, AutoComplete, Button, Input, Switch } from 'antd';
+import { apiLlmModels, apiLlmTest } from '../lib/api/cleaner';
 import { formatDateTime, getErrorMessage } from '../lib/format';
-import { isLlmReady, useLlm } from '../lib/store/llm';
+import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
 import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
@@ -77,8 +78,12 @@ export default function SettingsPage() {
   const cancelScan = useCleanup((state) => state.cancelScan);
 
   const [testing, setTesting] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [modelFetchNote, setModelFetchNote] = useState('');
 
   const ready = isLlmReady(config);
+  const active = isLlmActive(config, enabled);
   const isAdmin = Boolean(drive?.isAdmin);
   const lockedCount = report
     ? report.items.filter(
@@ -91,7 +96,13 @@ export default function SettingsPage() {
       ).length
     : 0;
 
-  const update = (patch: Partial<LlmConfig>) => updateConfig(patch);
+  const update = (patch: Partial<LlmConfig>) => {
+    if (patch.endpoint !== undefined) {
+      setModels([]);
+      setModelFetchNote('');
+    }
+    updateConfig(patch);
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -102,6 +113,25 @@ export default function SettingsPage() {
       message.error(getErrorMessage(error));
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setModelFetchNote('');
+    try {
+      const list = await apiLlmModels(config);
+      setModels(list);
+      if (!config.model.trim() && list.length > 0) {
+        update({ model: list[0] });
+      }
+      setModelFetchNote(`已获取 ${list.length} 个模型，可在上方输入框中选择。`);
+    } catch (error) {
+      const messageText = getErrorMessage(error);
+      setModelFetchNote(messageText);
+      message.error(messageText);
+    } finally {
+      setFetchingModels(false);
     }
   };
 
@@ -134,14 +164,23 @@ export default function SettingsPage() {
               </div>
             </div>
             <div className="settings-switch">
-              <span>{enabled ? '已启用' : '已关闭'}</span>
+              <span>{!ready ? '未配置模型' : active ? '已启用' : '已关闭'}</span>
               <Switch
-                checked={enabled}
+                checked={active}
+                disabled={!ready}
                 onChange={setEnabled}
                 aria-label="启用 AI 研判"
                 data-testid="llm-enabled"
               />
             </div>
+          </div>
+
+          <div className="settings-ai-state">
+            {!ready
+              ? '模型未配置完整，AI 研判保持关闭，候选查找也不会运行。'
+              : active
+                ? 'AI 研判已开启：扫描会查找候选，只有点击分析才会调用模型。'
+                : 'AI 研判已关闭：不会查找 AI 候选，也不会调用模型。'}
           </div>
 
           <div className="settings-field">
@@ -166,16 +205,32 @@ export default function SettingsPage() {
             <label htmlFor="llm-model">
               <SettingOutlined /> 模型名称
             </label>
-            <Input
-              id="llm-model"
-              value={config.model}
-              onChange={(event) => update({ model: event.target.value })}
-              placeholder="deepseek-chat"
-              autoComplete="off"
-              spellCheck={false}
-              data-testid="llm-model"
-            />
-            <span className="field-hint">例如 deepseek-chat、qwen2.5:7b，或服务商提供的模型 ID。</span>
+            <div className="model-fetch-row">
+              <AutoComplete
+                id="llm-model"
+                value={config.model}
+                onChange={(value) => update({ model: value })}
+                options={models.map((model) => ({ value: model }))}
+                placeholder="deepseek-chat"
+                autoComplete="off"
+                data-testid="llm-model"
+              />
+              <Button
+                icon={<CloudDownloadOutlined />}
+                loading={fetchingModels}
+                disabled={!config.endpoint.trim()}
+                onClick={() => {
+                  void handleFetchModels();
+                }}
+                data-testid="llm-fetch-models"
+              >
+                获取模型列表
+              </Button>
+            </div>
+            <span className="field-hint">
+              {modelFetchNote ||
+                '可直接填写模型 ID，也可以从接口获取模型列表后选择。'}
+            </span>
           </div>
 
           <div className="settings-field">

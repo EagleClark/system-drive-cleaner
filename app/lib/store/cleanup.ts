@@ -14,6 +14,7 @@ import {
 import { isTauriRuntime } from '../desktop';
 import { getErrorMessage } from '../format';
 import { defaultSelectedRuleIds } from '../rules';
+import { isLlmActive, useLlm } from './llm';
 import {
   clearScanCaches,
   hasAttemptedAutoScan,
@@ -180,6 +181,11 @@ function scanModeLabel(mode: ScanJobMode) {
   return mode === 'candidates' ? '正在查找 AI 候选项目' : '正在扫描清理建议';
 }
 
+function hasActiveAiReview() {
+  const { config, enabled } = useLlm.getState();
+  return isLlmActive(config, enabled);
+}
+
 function applyScanSnapshot(
   snapshot: ScanStateSnapshot,
   options: { preserveVerdicts?: boolean } = {},
@@ -203,7 +209,7 @@ function applyScanSnapshot(
   };
 
   if (snapshot.status === 'completed') {
-    if (snapshot.mode === 'full' && snapshot.report) {
+    if (snapshot.mode !== 'candidates' && snapshot.report) {
       const report = {
         ...snapshot.report,
         isAdmin: current.drive?.isAdmin ?? snapshot.report.isAdmin,
@@ -212,7 +218,7 @@ function applyScanSnapshot(
       next.selectedRuleIds = defaultSelectedRuleIds(report);
     }
 
-    if (snapshot.candidates) {
+    if (snapshot.mode !== 'rules' && snapshot.candidates) {
       const available = new Set(
         snapshot.candidates.map((candidate) => candidate.id),
       );
@@ -243,7 +249,7 @@ function applyScanSnapshot(
     if (state.report) {
       persistReport(state.report, state.appInfo);
     }
-    if (snapshot.candidates) {
+    if (snapshot.mode !== 'rules' && snapshot.candidates) {
       persistCandidates(state.appInfo, state.candidates, state.verdicts);
     }
     void apiGetDriveInfo()
@@ -421,9 +427,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     return bootstrapPromise;
   },
   scanAll: async () => {
-    await beginScan('full');
+    await beginScan(hasActiveAiReview() ? 'full' : 'rules');
   },
   scanOnlyCandidates: async () => {
+    if (!hasActiveAiReview()) {
+      set({ error: '请先在设置中配置并启用 AI 模型，再查找 AI 候选。' });
+      return;
+    }
+
     await beginScan('candidates');
   },
   cancelScan: () => {

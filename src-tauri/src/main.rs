@@ -25,6 +25,7 @@ fn main() {
       cleaner::clean_candidates,
       cleaner::llm_analyze,
       cleaner::llm_test,
+      cleaner::llm_models,
       cleaner::get_history,
       cleaner::clear_history,
       cleaner::relaunch_as_admin

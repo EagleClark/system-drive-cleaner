@@ -47,7 +47,7 @@ function stopTimer() {
 function initialItems(mode: ScanJobMode): ScanChecklistItem[] {
   const items: ScanChecklistItem[] = [];
 
-  if (mode === 'full') {
+  if (mode !== 'candidates') {
     for (const rule of CLEANUP_RULES) {
       items.push({
         key: rule.id,
@@ -62,16 +62,18 @@ function initialItems(mode: ScanJobMode): ScanChecklistItem[] {
     }
   }
 
-  items.push({
-    key: 'ai-candidates',
-    title: '查找 AI 候选项目',
-    group: 'candidates',
-    risk: null,
-    status: 'pending',
-    bytes: 0,
-    fileCount: 0,
-    durationMs: 0,
-  });
+  if (mode !== 'rules') {
+    items.push({
+      key: 'ai-candidates',
+      title: '查找 AI 候选项目',
+      group: 'candidates',
+      risk: null,
+      status: 'pending',
+      bytes: 0,
+      fileCount: 0,
+      durationMs: 0,
+    });
+  }
 
   return items;
 }
@@ -104,12 +106,14 @@ function finishScan() {
   state.status = 'completed';
   state.finishedAt = Date.now();
 
-  if (activeMode === 'full' && pendingReport) {
+  if (activeMode !== 'candidates' && pendingReport) {
     pendingReport.scannedAt = Date.now();
     state.report = pendingReport;
   }
 
-  state.candidates = pendingCandidates;
+  if (activeMode !== 'rules') {
+    state.candidates = pendingCandidates;
+  }
   state.completedCount = state.totalCount;
 }
 

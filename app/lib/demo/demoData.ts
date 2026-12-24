@@ -80,12 +80,19 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.2.0',
+  version: '0.3.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
   sessionId: 'demo-session',
 };
+
+export const DEMO_MODELS = [
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'qwen2.5:7b',
+  'gpt-4o-mini',
+];
 
 const INITIAL_CANDIDATES: AiCandidate[] = [
   {

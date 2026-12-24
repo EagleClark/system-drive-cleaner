@@ -187,6 +187,20 @@ test.describe('清理流程', () => {
 
 test.describe('扫描任务', () => {
   test('逐项清单展示状态，任务可停止', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'drivetidy-llm',
+        JSON.stringify({
+          config: {
+            endpoint: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            apiKey: 'sk-e2e-demo',
+            proxy: '',
+          },
+          enabled: true,
+        }),
+      );
+    });
     await page.goto('/scan');
     await waitForScan(page);
 
@@ -218,13 +232,26 @@ test.describe('AI 研判', () => {
     await waitForScan(page);
     await expect(page.getByTestId('llm-test-button')).toBeDisabled();
 
+    await page.getByTestId('llm-fetch-models').click();
+    await expect(page.getByText(/已获取 4 个模型/)).toBeVisible();
+    await page.locator('#llm-model').click();
+    await page
+      .locator('.ant-select-item-option')
+      .filter({ hasText: 'deepseek-reasoner' })
+      .click();
+    await expect(page.locator('#llm-model')).toHaveValue('deepseek-reasoner');
+
     await page.getByTestId('llm-api-key').fill('sk-e2e-demo');
     await expect(page.getByTestId('llm-test-button')).toBeEnabled();
     await page.getByTestId('llm-test-button').click();
     await expect(page.getByText(/连接成功/)).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId('nav-/ai-review').click();
-    await expect(page.getByTestId('ai-analyze-button')).toBeEnabled();
+    await expect(page.getByTestId('ai-scan-candidates')).toBeVisible();
+    await page.getByTestId('ai-scan-candidates').click();
+    await expect(page.getByTestId('ai-analyze-button')).toBeEnabled({
+      timeout: 20_000,
+    });
 
     await page.getByTestId('ai-analyze-button').click();
     await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });

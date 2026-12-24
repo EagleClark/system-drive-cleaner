@@ -2,6 +2,7 @@ import { isTauriRuntime } from '../desktop';
 import {
   DEMO_APP_INFO,
   DEMO_DRIVE,
+  DEMO_MODELS,
   demoCleanCandidates,
   demoCleanRules,
   demoClearHistory,
@@ -109,6 +110,13 @@ export async function apiLlmTest(config: LlmConfig): Promise<string> {
     return invokeDesktop<string>('llm_test', { config });
   }
   return '连接成功：浏览器演示模式，不会实际请求模型。';
+}
+
+export async function apiLlmModels(config: LlmConfig): Promise<string[]> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<string[]>('llm_models', { config });
+  }
+  return [...DEMO_MODELS];
 }
 
 export async function apiGetHistory(): Promise<HistoryEntry[]> {

@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanMode {
   Full,
+  Rules,
   Candidates,
 }
 
@@ -22,6 +23,7 @@ impl ScanMode {
   pub fn parse(value: Option<String>) -> Result<Self, String> {
     match value.as_deref() {
       None | Some("full") => Ok(Self::Full),
+      Some("rules") => Ok(Self::Rules),
       Some("candidates") => Ok(Self::Candidates),
       Some(other) => Err(format!("未知的扫描模式：{other}")),
     }
@@ -30,6 +32,7 @@ impl ScanMode {
   fn as_str(self) -> &'static str {
     match self {
       Self::Full => "full",
+      Self::Rules => "rules",
       Self::Candidates => "candidates",
     }
   }
@@ -111,16 +114,18 @@ impl ScanManager {
 
   fn run(&self, scan_id: u64, mode: ScanMode, app: AppHandle) {
     let rules = all_rules();
-    let mut tasks = Vec::with_capacity(if mode == ScanMode::Full {
-      rules.len() + 1
-    } else {
-      1
-    });
+    let include_rules = mode != ScanMode::Candidates;
+    let include_candidates = mode != ScanMode::Rules;
+    let mut tasks = Vec::with_capacity(
+      (if include_rules { rules.len() } else { 0 }) + if include_candidates { 1 } else { 0 },
+    );
 
-    if mode == ScanMode::Full {
+    if include_rules {
       tasks.extend((0..rules.len()).map(JobTask::Rule));
     }
-    tasks.push(JobTask::Candidates);
+    if include_candidates {
+      tasks.push(JobTask::Candidates);
+    }
 
     let manager = self.clone();
     let cancel = self.cancel.clone();
@@ -161,11 +166,7 @@ impl ScanManager {
           }
         }
         JobTask::Candidates => {
-          let item_index = if mode == ScanMode::Full {
-            rules.len()
-          } else {
-            0
-          };
+          let item_index = if include_rules { rules.len() } else { 0 };
 
           if cancel.load(Ordering::Relaxed) {
             manager.mark_item_status(scan_id, item_index, "cancelled");
@@ -279,7 +280,7 @@ impl ScanManager {
       return;
     }
 
-    if candidates.is_none() {
+    if include_candidates && candidates.is_none() {
       state.status = "failed".into();
       state.error = Some("AI 候选扫描没有返回结果。".into());
       mark_running_as(&mut state, "cancelled");
@@ -287,7 +288,7 @@ impl ScanManager {
       return;
     }
 
-    let report = if mode == ScanMode::Full {
+    let report = if include_rules {
       let items: Option<Vec<_>> = rule_items.into_iter().collect();
       let Some(items) = items else {
         state.status = "failed".into();
@@ -321,7 +322,9 @@ impl ScanManager {
     if report.is_some() {
       state.report = report;
     }
-    state.candidates = candidates;
+    if let Some(scanned) = candidates {
+      state.candidates = Some(scanned);
+    }
     state.status = "completed".into();
     state.error = None;
     recount(&mut state);
@@ -478,7 +481,7 @@ fn idle_snapshot() -> ScanStateSnapshot {
 fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
   let mut items = Vec::new();
 
-  if mode == ScanMode::Full {
+  if mode != ScanMode::Candidates {
     items.extend(all_rules().iter().map(|rule| ScanChecklistItem {
       key: rule.id.clone(),
       title: rule.title.clone(),
@@ -491,16 +494,18 @@ fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
     }));
   }
 
-  items.push(ScanChecklistItem {
-    key: "ai-candidates".into(),
-    title: "查找 AI 候选项目".into(),
-    group: "candidates".into(),
-    risk: None,
-    status: "pending".into(),
-    bytes: 0,
-    file_count: 0,
-    duration_ms: 0,
-  });
+  if mode != ScanMode::Rules {
+    items.push(ScanChecklistItem {
+      key: "ai-candidates".into(),
+      title: "查找 AI 候选项目".into(),
+      group: "candidates".into(),
+      risk: None,
+      status: "pending".into(),
+      bytes: 0,
+      file_count: 0,
+      duration_ms: 0,
+    });
+  }
 
   items
 }
@@ -531,6 +536,10 @@ mod tests {
   fn mode_from_command_is_restricted() {
     assert_eq!(ScanMode::parse(None).unwrap(), ScanMode::Full);
     assert_eq!(
+      ScanMode::parse(Some("rules".into())).unwrap(),
+      ScanMode::Rules
+    );
+    assert_eq!(
       ScanMode::parse(Some("candidates".into())).unwrap(),
       ScanMode::Candidates
     );
@@ -543,6 +552,9 @@ mod tests {
     assert!(items.len() > 1);
     assert_eq!(items.last().unwrap().key, "ai-candidates");
     assert_eq!(initial_items(ScanMode::Candidates).len(), 1);
+    let rules_only = initial_items(ScanMode::Rules);
+    assert_eq!(rules_only.len(), all_rules().len());
+    assert!(rules_only.iter().all(|item| item.key != "ai-candidates"));
   }
 
   #[test]

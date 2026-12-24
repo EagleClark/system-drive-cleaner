@@ -2969,6 +2969,17 @@ summary:focus-visible {
   color: var(--accent);
 }
 
+.settings-ai-state {
+  margin: 10px 0 14px;
+  padding: 9px 11px;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
 .field-hint {
   color: var(--muted);
   font-size: 10.5px;
@@ -2978,6 +2989,22 @@ summary:focus-visible {
 .field-hint code {
   color: var(--ink-2);
   font-size: 10px;
+}
+
+.model-fetch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-fetch-row .ant-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-fetch-row .ant-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .preset-row {

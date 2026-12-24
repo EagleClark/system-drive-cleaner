@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LLM_CONFIG,
+  isLlmActive,
   isLlmConfigured,
   isLlmReady,
   resetLlmStore,
@@ -24,6 +25,13 @@ describe('LLM 配置', () => {
         ...DEFAULT_LLM_CONFIG,
         endpoint: '',
       }),
+    ).toBe(false);
+    expect(isLlmActive(DEFAULT_LLM_CONFIG, true)).toBe(false);
+    expect(
+      isLlmActive({ ...DEFAULT_LLM_CONFIG, apiKey: 'sk-test' }, true),
+    ).toBe(true);
+    expect(
+      isLlmActive({ ...DEFAULT_LLM_CONFIG, apiKey: 'sk-test' }, false),
     ).toBe(false);
   });
 

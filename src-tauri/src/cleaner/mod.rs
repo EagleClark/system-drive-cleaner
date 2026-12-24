@@ -132,6 +132,11 @@ pub async fn llm_test(config: LlmConfig) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub async fn llm_models(config: LlmConfig) -> Result<Vec<String>, String> {
+  llm::fetch_models(&config).await
+}
+
+#[tauri::command]
 pub fn get_history() -> Result<Vec<HistoryEntry>, String> {
   history::list_history()
 }

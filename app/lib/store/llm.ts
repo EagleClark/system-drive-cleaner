@@ -82,6 +82,10 @@ export function isLlmReady(config: LlmConfig): boolean {
   );
 }
 
+export function isLlmActive(config: LlmConfig, enabled: boolean): boolean {
+  return enabled && isLlmReady(config);
+}
+
 export const useLlm = create<LlmStore>()((set, get) => ({
   config: DEFAULT_LLM_CONFIG,
   enabled: true,

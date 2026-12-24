@@ -23,6 +23,7 @@ import { ScanStrip } from './components/ScanStrip';
 import { formatBytes, formatCount, formatDateTime, formatPercent } from './lib/format';
 import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from './lib/labels';
 import { useCleanup } from './lib/store/cleanup';
+import { isLlmActive, useLlm } from './lib/store/llm';
 
 export default function DashboardPage() {
   const ready = useCleanup((state) => state.ready);
@@ -34,6 +35,9 @@ export default function DashboardPage() {
   const scanLabel = useCleanup((state) => state.scanLabel);
   const isDesktop = useCleanup((state) => state.isDesktop);
   const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
+  const llmConfig = useLlm((state) => state.config);
+  const llmEnabled = useLlm((state) => state.enabled);
+  const llmActive = isLlmActive(llmConfig, llmEnabled);
 
   if (!ready) {
     return (
@@ -294,14 +298,20 @@ export default function DashboardPage() {
             <div>
               <ThunderboltOutlined />
               <span>
-                {candidatesLoaded
-                  ? `AI 候选项 ${formatCount(candidates.length)} 项${
-                      candidateBytes > 0 ? ` · ${formatBytes(candidateBytes)}` : ''
-                    }`
-                  : 'AI 候选列表尚未加载'}
+                {!llmActive
+                  ? 'AI 研判未开启'
+                  : candidatesLoaded
+                    ? `AI 候选项 ${formatCount(candidates.length)} 项${
+                        candidateBytes > 0 ? ` · ${formatBytes(candidateBytes)}` : ''
+                      }`
+                    : 'AI 候选列表尚未加载'}
               </span>
             </div>
-            {candidatesLoaded && candidates.length > 0 ? (
+            {!llmActive ? (
+              <AppLink href="/settings" className="text-link">
+                去配置 <ArrowRightOutlined />
+              </AppLink>
+            ) : candidatesLoaded && candidates.length > 0 ? (
               <AppLink href="/ai-review" className="text-link">
                 去看看 <ArrowRightOutlined />
               </AppLink>
