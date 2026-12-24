@@ -28,6 +28,10 @@ test.describe('导航、主题与布局', () => {
     await expect
       .poll(() => page.evaluate(() => window.localStorage.getItem('drivetidy-theme')))
       .toBe('light');
+    const sidebarTitleColor = await page
+      .locator('.app-sidebar-brand-title')
+      .evaluate((element) => window.getComputedStyle(element).color);
+    expect(sidebarTitleColor).toBe('rgb(20, 36, 29)');
 
     await page.reload();
     await waitForScan(page);
@@ -54,7 +58,30 @@ test.describe('导航、主题与布局', () => {
     await expect(page.getByTestId('llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
 
     await page.getByTestId('about-button').click();
-    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page).toHaveURL(/\/about$/);
+    await expect(page.getByRole('heading', { name: /开源/ })).toBeVisible();
+    await expect(page.getByTestId('llm-endpoint')).toHaveCount(0);
+  });
+
+  test('查看清理建议按钮可跳转，页面切换不会重新扫描', async ({ page }) => {
+    await page.goto('/');
+    await waitForScan(page);
+
+    const cacheBefore = await page.evaluate(() => {
+      const raw = window.localStorage.getItem('drivetidy-scan-cache-v1');
+      return raw ? JSON.parse(raw).savedAt : null;
+    });
+    expect(cacheBefore).not.toBeNull();
+
+    await page.getByRole('link', { name: /查看清理建议/ }).click();
+    await expect(page).toHaveURL(/\/cleanup$/);
+    await waitForScan(page);
+
+    const cacheAfter = await page.evaluate(() => {
+      const raw = window.localStorage.getItem('drivetidy-scan-cache-v1');
+      return raw ? JSON.parse(raw).savedAt : null;
+    });
+    expect(cacheAfter).toBe(cacheBefore);
   });
 
   test('默认窗口宽度和收起侧栏时都没有横向溢出', async ({ page }) => {
@@ -127,6 +154,17 @@ test.describe('清理流程', () => {
 
     await page.getByTestId('confirm-ack').click();
     await expect(page.getByTestId('confirm-clean')).toBeEnabled();
+  });
+
+  test('可以按风险大类全选与取消', async ({ page }) => {
+    await page.goto('/cleanup');
+    await waitForScan(page);
+
+    await page.getByTestId('select-group-caution').click();
+    await expect(page.getByTestId('rule-checkbox-npm-cache')).toBeChecked();
+    await page.getByTestId('clear-group-caution').click();
+    await expect(page.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
+    await expect(page.getByTestId('rule-checkbox-user-temp')).toBeChecked();
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { demoScanReport } from '@/app/lib/demo/demoData';
 import {
   CLEANUP_RULES,
+  findRule,
   RISK_META,
   RISK_ORDER,
   defaultSelectedRuleIds,
@@ -46,5 +47,12 @@ describe('分级清理规则', () => {
     expect(groups.reduce((sum, group) => sum + group.items.length, 0)).toBe(
       CLEANUP_RULES.length,
     );
+  });
+
+  it('pnpm 等开发工具缓存使用更直白的名称', () => {
+    const pnpm = findRule('pnpm-store');
+    expect(pnpm?.title).toBe('pnpm 依赖缓存');
+    expect(pnpm?.title).not.toContain('内容寻址');
+    expect(findRule('npm-cache')?.title).toBe('npm 依赖缓存');
   });
 });

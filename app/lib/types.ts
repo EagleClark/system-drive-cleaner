@@ -131,4 +131,5 @@ export interface AppInfo {
   description: string;
   repository: string;
   isAdmin: boolean;
+  sessionId: string;
 }

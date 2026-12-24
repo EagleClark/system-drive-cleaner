@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import {
   ArrowRightOutlined,
   DeleteOutlined,
@@ -13,6 +12,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { App, Button } from 'antd';
+import { AppLink } from '../components/AppLink';
 import { CandidateRow } from './components/CandidateRow';
 import { CleanConfirmModal, type ConfirmCleanItem } from '../components/CleanConfirmModal';
 import { CleanResultModal } from '../components/CleanResultModal';
@@ -20,6 +20,7 @@ import { EmptyState } from '../components/EmptyState';
 import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
+import { ScanStrip } from '../components/ScanStrip';
 import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
 import { isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
@@ -42,6 +43,7 @@ export default function AiReviewPage() {
   const scanning = useCleanup((state) => state.scanning);
   const scanLabel = useCleanup((state) => state.scanLabel);
   const candidates = useCleanup((state) => state.candidates);
+  const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
   const verdicts = useCleanup((state) => state.verdicts);
   const selectedCandidateIds = useCleanup((state) => state.selectedCandidateIds);
   const toggleCandidate = useCleanup((state) => state.toggleCandidate);
@@ -51,6 +53,7 @@ export default function AiReviewPage() {
   const analyzing = useCleanup((state) => state.analyzing);
   const cleaning = useCleanup((state) => state.cleaning);
   const cleanCandidates = useCleanup((state) => state.cleanCandidates);
+  const scanOnlyCandidates = useCleanup((state) => state.scanOnlyCandidates);
 
   const config = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
@@ -141,7 +144,7 @@ export default function AiReviewPage() {
         title={PAGE_TITLE}
         description={PAGE_DESCRIPTION}
         actions={
-          <Link
+          <AppLink
             href="/settings"
             className={`model-chip${canAnalyze ? ' is-ready' : ''}`}
             data-testid="model-chip"
@@ -157,16 +160,11 @@ export default function AiReviewPage() {
                     : config.model || '未填写模型'}
             </span>
             <SettingOutlined />
-          </Link>
+          </AppLink>
         }
       />
 
-      {scanning ? (
-        <div className="page-scan-strip" role="status">
-          <span className="page-scan-pulse" />
-          {scanLabel || '正在重新扫描…'}
-        </div>
-      ) : null}
+      <ScanStrip />
 
       {!canAnalyze ? (
         <div className="ai-config-callout reveal">
@@ -189,9 +187,9 @@ export default function AiReviewPage() {
                   : '支持 DeepSeek、OpenAI 兼容服务，以及 Ollama 等本地模型。API Key 只保存在本机。'}
             </span>
           </div>
-          <Link href="/settings" className="action-link action-link-ghost">
+          <AppLink href="/settings" className="action-link action-link-ghost">
             去设置 <ArrowRightOutlined />
-          </Link>
+          </AppLink>
         </div>
       ) : null}
 
@@ -203,6 +201,26 @@ export default function AiReviewPage() {
         </span>
       </div>
 
+      {!candidatesLoaded ? (
+        <EmptyState
+          icon={<FileSearchOutlined />}
+          title="AI 候选列表尚未加载"
+          description="应用重启后，候选列表需要在本次运行中重新查找。只会扫描 AI 候选，不会重新扫描清理建议。"
+          action={
+            <Button
+              type="primary"
+              loading={scanning}
+              onClick={() => {
+                void scanOnlyCandidates();
+              }}
+              data-testid="ai-scan-candidates"
+            >
+              查找 AI 候选
+            </Button>
+          }
+        />
+      ) : (
+        <>
       <section className="ai-summary panel reveal">
         <div className="ai-summary-top">
           <div className="ai-summary-copy">
@@ -331,6 +349,8 @@ export default function AiReviewPage() {
               </Button>
             </div>
           </div>
+        </>
+      )}
         </>
       )}
 

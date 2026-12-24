@@ -4,20 +4,30 @@ import { useState } from 'react';
 import {
   ApiOutlined,
   CheckCircleOutlined,
+  ClockCircleOutlined,
   ExperimentOutlined,
-  GithubOutlined,
+  HistoryOutlined,
   KeyOutlined,
   LinkOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  StopOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import { App, Button, Input, Switch } from 'antd';
-import { apiLlmTest, apiOpenExternal } from '../lib/api/cleaner';
-import { getErrorMessage } from '../lib/format';
+import { apiLlmTest } from '../lib/api/cleaner';
+import { formatDateTime, getErrorMessage } from '../lib/format';
 import { isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
 import { PageIntro } from '../components/PageIntro';
+import { RelaunchButton } from '../components/RelaunchButton';
+import { ScanStrip } from '../components/ScanStrip';
+import {
+  isScanFresh,
+  nextAutoScanAt,
+  SCAN_AUTO_REFRESH_DAYS,
+} from '../lib/scanPolicy';
 import type { LlmConfig } from '../lib/types';
 
 const PAGE_TITLE = (
@@ -60,12 +70,26 @@ export default function SettingsPage() {
   const enabled = useLlm((state) => state.enabled);
   const updateConfig = useLlm((state) => state.updateConfig);
   const setEnabled = useLlm((state) => state.setEnabled);
-  const appInfo = useCleanup((state) => state.appInfo);
   const report = useCleanup((state) => state.report);
+  const drive = useCleanup((state) => state.drive);
+  const scanning = useCleanup((state) => state.scanning);
+  const scanAll = useCleanup((state) => state.scanAll);
+  const cancelScan = useCleanup((state) => state.cancelScan);
 
   const [testing, setTesting] = useState(false);
 
   const ready = isLlmReady(config);
+  const isAdmin = Boolean(drive?.isAdmin);
+  const lockedCount = report
+    ? report.items.filter(
+        (item) =>
+          item.cleanable &&
+          item.exists &&
+          item.requiresAdmin &&
+          !report.isAdmin &&
+          item.bytes > 0,
+      ).length
+    : 0;
 
   const update = (patch: Partial<LlmConfig>) => updateConfig(patch);
 
@@ -81,21 +105,21 @@ export default function SettingsPage() {
     }
   };
 
-  const openRepository = async () => {
-    try {
-      await apiOpenExternal('https://github.com/EagleClark/system-drive-cleaner');
-    } catch (error) {
-      message.error(getErrorMessage(error));
-    }
-  };
+  const nextScanText = !report
+    ? '首次打开应用时自动扫描'
+    : isScanFresh(report.scannedAt)
+      ? formatDateTime(nextAutoScanAt(report.scannedAt))
+      : '扫描结果已过期，请手动扫描';
 
   return (
     <div className="app-page settings-page">
       <PageIntro
         eyebrow="SETTINGS"
         title={PAGE_TITLE}
-        description="DriveTidy 不内置任何模型。填入 OpenAI 兼容接口，就能把“拿不准”的候选交给它辅助判断。"
+        description="配置 AI 连接、扫描策略与系统权限。关于应用本身、隐私与许可证，请查看独立的“关于与隐私”页面。"
       />
+
+      <ScanStrip />
 
       <div className="settings-grid">
         <section className="panel settings-panel reveal">
@@ -235,73 +259,125 @@ export default function SettingsPage() {
         </section>
 
         <div className="settings-side">
-          <section className="panel settings-about reveal reveal-delay-1" id="about">
-            <div className="panel-heading">
-              <div>
-                <div className="panel-kicker">ABOUT</div>
-                <h2>关于与隐私</h2>
-              </div>
-              <span className="settings-version">v{appInfo?.version ?? '0.1.0'}</span>
-            </div>
-
-            <div className="about-mark">
-              <span className="about-mark-icon">
-                <SafetyCertificateOutlined />
-              </span>
-              <div>
-                <strong>DriveTidy</strong>
-                <span>Windows C 盘分级清理与 LLM 辅助研判工具</span>
+          <section className="panel settings-panel reveal reveal-delay-1">
+            <div className="settings-panel-head">
+              <div className="settings-panel-title">
+                <span className="settings-icon">
+                  <SyncOutlined />
+                </span>
+                <div>
+                  <div className="panel-kicker">SCAN POLICY</div>
+                  <h2>扫描策略</h2>
+                </div>
               </div>
             </div>
 
-            <p className="about-copy">
-              本地优先：扫描、清理、历史记录都在本机完成。DriveTidy 不收集遥测，不要求登录，
-              也没有中转服务器。
-            </p>
+            <div className="policy-list">
+              <div className="policy-row">
+                <span className="policy-icon">
+                  <HistoryOutlined />
+                </span>
+                <div>
+                  <strong>手动为主</strong>
+                  <span>
+                    只有首次运行，或超过 {SCAN_AUTO_REFRESH_DAYS} 天未扫描时才自动扫描。
+                    页面切换和普通重新打开不会重复扫描。
+                  </span>
+                </div>
+              </div>
+              <div className="policy-row">
+                <span className="policy-icon">
+                  <StopOutlined />
+                </span>
+                <div>
+                  <strong>随时可停止</strong>
+                  <span>扫描过程中，顶部和页面内都会出现“停止扫描”按钮。</span>
+                </div>
+              </div>
+              <div className="policy-row">
+                <span className="policy-icon">
+                  <ClockCircleOutlined />
+                </span>
+                <div>
+                  <strong>上次扫描</strong>
+                  <span>
+                    {report ? formatDateTime(report.scannedAt) : '尚未扫描'}
+                    {report && !isScanFresh(report.scannedAt) ? '（已过期）' : ''}
+                  </span>
+                </div>
+              </div>
+              <div className="policy-row">
+                <span className="policy-icon">
+                  <ClockCircleOutlined />
+                </span>
+                <div>
+                  <strong>下次自动扫描</strong>
+                  <span>{nextScanText}</span>
+                </div>
+              </div>
+            </div>
 
-            <ul className="about-list">
-              <li>清理记录保存在 <code>%LOCALAPPDATA%\DriveTidy</code></li>
-              <li>AI 研判只会发送候选项目的元数据，不读取文件内容</li>
-              <li>任何 AI 建议都不会自动执行</li>
-              <li>系统级项目只给建议，不直接删除</li>
-            </ul>
-
-            <Button
-              icon={<GithubOutlined />}
-              onClick={() => {
-                void openRepository();
-              }}
-              data-testid="open-repository"
-            >
-              项目主页
-            </Button>
+            <div className="scan-policy-actions">
+              {scanning ? (
+                <Button
+                  danger
+                  icon={<StopOutlined />}
+                  onClick={cancelScan}
+                  data-testid="settings-cancel-scan"
+                >
+                  停止扫描
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  ghost
+                  icon={<SyncOutlined />}
+                  onClick={() => {
+                    void scanAll();
+                  }}
+                  data-testid="settings-scan-now"
+                >
+                  立即扫描
+                </Button>
+              )}
+            </div>
           </section>
 
           <section className="panel settings-panel reveal reveal-delay-2">
-            <div className="panel-heading">
-              <div>
-                <div className="panel-kicker">SAFETY</div>
-                <h2>清理边界</h2>
+            <div className="settings-panel-head">
+              <div className="settings-panel-title">
+                <span className="settings-icon">
+                  <SafetyCertificateOutlined />
+                </span>
+                <div>
+                  <div className="panel-kicker">SYSTEM ACCESS</div>
+                  <h2>系统权限</h2>
+                </div>
               </div>
+              <span
+                className={`risk-pill ${
+                  isAdmin ? 'risk-pill-safe' : 'risk-pill-caution'
+                }`}
+              >
+                <span className="risk-pill-dot" />
+                {isAdmin ? '管理员模式' : '标准权限'}
+              </span>
             </div>
-            <div className="safety-mini-list">
-              <div>
-                <strong>安全</strong>
-                <span>临时文件、可重建缓存。默认勾选，可随时改用移入回收站。</span>
-              </div>
-              <div>
-                <strong>谨慎</strong>
-                <span>更新缓存、开发工具缓存与回收站。默认不勾选，需要你确认。</span>
-              </div>
-              <div>
-                <strong>高风险</strong>
-                <span>Windows.old、休眠、WinSxS 与还原点。只给建议或系统命令。</span>
-              </div>
-            </div>
-            {report && !report.isAdmin ? (
+
+            <p className="about-copy">
+              {isAdmin
+                ? '当前进程拥有管理员权限，可以清理 Windows 临时目录、传递优化缓存等系统项目。'
+                : '当前为标准权限。部分系统缓存会被锁定，需要在管理员权限下才能清理。'}
+              {lockedCount > 0
+                ? ` 当前有 ${lockedCount} 项系统清理需要管理员权限。`
+                : ''}
+            </p>
+
+            {!isAdmin ? <RelaunchButton block /> : null}
+            {isAdmin ? (
               <div className="settings-admin-note">
-                <LockOutlined />
-                当前为标准权限，部分系统清理项会被锁定。
+                <SafetyCertificateOutlined />
+                系统清理项已解锁。
               </div>
             ) : null}
           </section>

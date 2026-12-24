@@ -9,9 +9,7 @@ static RULE_SET: OnceLock<RuleSet> = OnceLock::new();
 const RULES_JSON: &str = include_str!("../../../shared/cleanup-rules.json");
 
 pub fn rule_set() -> &'static RuleSet {
-  RULE_SET.get_or_init(|| {
-    serde_json::from_str(RULES_JSON).expect("内置清理规则 JSON 无法解析")
-  })
+  RULE_SET.get_or_init(|| serde_json::from_str(RULES_JSON).expect("内置清理规则 JSON 无法解析"))
 }
 
 pub fn all_rules() -> &'static [CleanupRule] {
@@ -129,7 +127,11 @@ mod tests {
         assert!(!rule.default_selected);
       }
       if rule.risk != RiskLevel::Safe {
-        assert!(!rule.default_selected, "非安全级规则默认不应选中: {}", rule.id);
+        assert!(
+          !rule.default_selected,
+          "非安全级规则默认不应选中: {}",
+          rule.id
+        );
       }
       if rule.method == CleanMethod::RecycleBin {
         assert_eq!(rule.id, "recycle-bin");
@@ -159,6 +161,8 @@ mod tests {
   fn env_patterns_expand_to_windows_paths() {
     let paths = expand_patterns(&["%WINDIR%\\Temp".to_string()]);
     assert!(paths.iter().all(|path| path.exists()));
-    assert!(paths.iter().all(|path| !path.to_string_lossy().contains('%')));
+    assert!(paths
+      .iter()
+      .all(|path| !path.to_string_lossy().contains('%')));
   }
 }

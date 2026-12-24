@@ -4,7 +4,6 @@ import React, { useEffect } from 'react';
 import { AntdRegistry } from '@ant-design/nextjs-registry';
 import { App as AntdApp, ConfigProvider, Layout } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { usePathname, useRouter } from 'next/navigation';
 import { CloseOutlined, ExperimentOutlined, WarningFilled } from '@ant-design/icons';
 import { apiOpenExternal } from './lib/api/cleaner';
 import { isTauriRuntime } from './lib/desktop';
@@ -12,6 +11,7 @@ import { useCleanup } from './lib/store/cleanup';
 import { useLlm } from './lib/store/llm';
 import { useTheme } from './lib/store/theme';
 import { buildThemeConfig } from './lib/theme';
+import { navigateTo } from './lib/navigation';
 
 const { Content, Header, Sider } = Layout;
 const GITHUB_URL = 'https://github.com/EagleClark/system-drive-cleaner';
@@ -63,8 +63,6 @@ export default function AppProviders(props: {
   const initLlm = useLlm((state) => state.initLlm);
   const ready = useCleanup((state) => state.ready);
   const scanning = useCleanup((state) => state.scanning);
-  const router = useRouter();
-  const pathname = usePathname();
 
   useEffect(() => {
     init();
@@ -100,7 +98,7 @@ export default function AppProviders(props: {
         void useCleanup.getState().scanAll();
       });
       await register('menu-about', () => {
-        router.push('/settings');
+        navigateTo('/about');
       });
       await register('menu-project', () => {
         void apiOpenExternal(GITHUB_URL);
@@ -111,10 +109,9 @@ export default function AppProviders(props: {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [router]);
+  }, []);
 
   const themeConfig = buildThemeConfig(theme, algorithm);
-  const pageKey = pathname ?? '';
 
   return (
     <AntdRegistry>
@@ -141,7 +138,7 @@ export default function AppProviders(props: {
                 <Header className="app-header">{props.header}</Header>
                 <RuntimeBanner />
                 <ErrorBar />
-                <Content className="app-content" key={pageKey}>
+                <Content className="app-content">
                   {props.children}
                 </Content>
               </Layout>

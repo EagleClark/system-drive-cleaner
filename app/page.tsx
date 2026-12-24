@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import {
   ArrowRightOutlined,
   ClockCircleOutlined,
@@ -13,6 +12,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Button } from 'antd';
+import { AppLink } from './components/AppLink';
 import { DriveGauge } from './components/DriveGauge';
 import { EmptyState } from './components/EmptyState';
 import { LoadingPanel } from './components/LoadingPanel';
@@ -30,7 +30,9 @@ export default function DashboardPage() {
   const candidates = useCleanup((state) => state.candidates);
   const history = useCleanup((state) => state.history);
   const scanning = useCleanup((state) => state.scanning);
+  const scanLabel = useCleanup((state) => state.scanLabel);
   const isDesktop = useCleanup((state) => state.isDesktop);
+  const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
 
   if (!ready) {
     return (
@@ -65,22 +67,36 @@ export default function DashboardPage() {
           }
           description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
         />
-        <EmptyState
-          icon={<DeleteOutlined />}
-          title="还没有扫描结果"
-          description="开始一次扫描，看看 C 盘里有哪些可以安全清理的缓存与临时文件。"
-          action={
-            <Button
-              type="primary"
-              loading={scanning}
-              onClick={() => {
-                void useCleanup.getState().scanAll();
-              }}
-            >
-              开始扫描
-            </Button>
-          }
-        />
+        {scanning ? (
+          <LoadingPanel
+            label={scanLabel || '正在扫描 C 盘…'}
+            action={
+              <Button
+                onClick={() => {
+                  useCleanup.getState().cancelScan();
+                }}
+              >
+                停止扫描
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={<DeleteOutlined />}
+            title="还没有扫描结果"
+            description="开始一次扫描，看看 C 盘里有哪些可以安全清理的缓存与临时文件。"
+            action={
+              <Button
+                type="primary"
+                onClick={() => {
+                  void useCleanup.getState().scanAll();
+                }}
+              >
+                开始扫描
+              </Button>
+            }
+          />
+        )}
       </div>
     );
   }
@@ -283,23 +299,30 @@ export default function DashboardPage() {
             <div>
               <ThunderboltOutlined />
               <span>
-                AI 候选项 {formatCount(candidates.length)} 项
-                {candidateBytes > 0 ? ` · ${formatBytes(candidateBytes)}` : ''}
+                {candidatesLoaded
+                  ? `AI 候选项 ${formatCount(candidates.length)} 项${
+                      candidateBytes > 0 ? ` · ${formatBytes(candidateBytes)}` : ''
+                    }`
+                  : 'AI 候选列表尚未加载'}
               </span>
             </div>
-            {candidates.length > 0 ? (
-              <Link href="/ai-review" className="text-link">
+            {candidatesLoaded && candidates.length > 0 ? (
+              <AppLink href="/ai-review" className="text-link">
                 去看看 <ArrowRightOutlined />
-              </Link>
+              </AppLink>
+            ) : !candidatesLoaded ? (
+              <AppLink href="/ai-review" className="text-link">
+                去查找 <ArrowRightOutlined />
+              </AppLink>
             ) : (
-              <span className="muted">没有发现高把握不足的候选</span>
+              <span className="muted">没有发现需要 AI 研判的候选</span>
             )}
           </div>
 
           <div className="scan-summary-actions">
-            <Link href="/cleanup" className="action-link action-link-primary">
+            <AppLink href="/cleanup" className="action-link action-link-primary">
               查看清理建议 <ArrowRightOutlined />
-            </Link>
+            </AppLink>
             <span className="scan-summary-total">
               预计可处理 <strong>{formatBytes(expectedFreeable)}</strong>
             </span>
@@ -314,9 +337,9 @@ export default function DashboardPage() {
               <div className="panel-kicker">ACTIVITY</div>
               <h2>最近清理</h2>
             </div>
-            <Link href="/history" className="text-link">
+            <AppLink href="/history" className="text-link">
               全部记录 <ArrowRightOutlined />
-            </Link>
+            </AppLink>
           </div>
 
           {history.length === 0 ? (

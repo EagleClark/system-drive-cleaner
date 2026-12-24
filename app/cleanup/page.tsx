@@ -14,6 +14,7 @@ import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
+import { ScanStrip } from '../components/ScanStrip';
 import { CleanupRow } from './components/CleanupRow';
 import {
   formatBytes,
@@ -41,7 +42,8 @@ export default function CleanupPage() {
   const scanLabel = useCleanup((state) => state.scanLabel);
   const selectedRuleIds = useCleanup((state) => state.selectedRuleIds);
   const toggleRule = useCleanup((state) => state.toggleRule);
-  const selectSafeRules = useCleanup((state) => state.selectSafeRules);
+  const selectRuleGroup = useCleanup((state) => state.selectRuleGroup);
+  const clearRuleGroup = useCleanup((state) => state.clearRuleGroup);
   const clearRuleSelection = useCleanup((state) => state.clearRuleSelection);
   const cleaning = useCleanup((state) => state.cleaning);
   const isDesktop = useCleanup((state) => state.isDesktop);
@@ -168,12 +170,7 @@ export default function CleanupPage() {
         }
       />
 
-      {scanning ? (
-        <div className="page-scan-strip" role="status">
-          <span className="page-scan-pulse" />
-          {scanLabel || '正在重新扫描…'}
-        </div>
-      ) : null}
+      <ScanStrip />
 
       {lockedItems.length > 0 ? (
         <div className="admin-callout reveal">
@@ -194,6 +191,15 @@ export default function CleanupPage() {
       <div className="risk-groups">
         {groups.map((group, groupIndex) => {
           const groupBytes = group.items.reduce((sum, item) => sum + item.bytes, 0);
+          const groupSelectable = group.items.filter(
+            (item) =>
+              item.cleanable &&
+              item.exists &&
+              (!item.requiresAdmin || report.isAdmin),
+          );
+          const selectedInGroup = group.items.filter((item) =>
+            selectedRuleIds.includes(item.ruleId),
+          ).length;
 
           return (
             <section
@@ -214,15 +220,27 @@ export default function CleanupPage() {
                   </div>
                   <p>{RISK_META[group.risk].description}</p>
                 </div>
-                {group.risk === 'safe' ? (
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={selectSafeRules}
-                    disabled={busy}
-                  >
-                    全选安全项
-                  </button>
+                {groupSelectable.length > 0 ? (
+                  <div className="risk-group-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => selectRuleGroup(group.risk)}
+                      disabled={busy || selectedInGroup === groupSelectable.length}
+                      data-testid={`select-group-${group.risk}`}
+                    >
+                      全选本类
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => clearRuleGroup(group.risk)}
+                      disabled={busy || selectedInGroup === 0}
+                      data-testid={`clear-group-${group.risk}`}
+                    >
+                      取消本类
+                    </button>
+                  </div>
                 ) : null}
               </div>
 

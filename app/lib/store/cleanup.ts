@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import {
+  apiBeginScan,
+  apiCancelScan,
   apiCleanCandidates,
   apiCleanRules,
   apiClearHistory,
@@ -11,9 +13,19 @@ import {
   apiScanCleanup,
   subscribeScanProgress,
 } from '../api/cleaner';
-import { getErrorMessage } from '../format';
 import { isTauriRuntime } from '../desktop';
+import { getErrorMessage } from '../format';
 import { defaultSelectedRuleIds } from '../rules';
+import {
+  clearScanCaches,
+  hasAttemptedAutoScan,
+  markAutoScanAttempted,
+  readCandidateCache,
+  readScanCache,
+  writeCandidateCache,
+  writeScanCache,
+} from '../scanCache';
+import { isScanFresh } from '../scanPolicy';
 import type {
   AiCandidate,
   AiVerdict,
@@ -24,6 +36,7 @@ import type {
   DriveInfo,
   HistoryEntry,
   LlmConfig,
+  RiskLevel,
   ScanReport,
 } from '../types';
 
@@ -39,6 +52,7 @@ interface CleanupState {
   report: ScanReport | null;
   candidates: AiCandidate[];
   verdicts: Record<string, AiVerdict>;
+  candidatesLoaded: boolean;
   selectedRuleIds: string[];
   selectedCandidateIds: string[];
   history: HistoryEntry[];
@@ -47,11 +61,14 @@ interface CleanupState {
   error: string | null;
   bootstrap: () => Promise<void>;
   scanAll: () => Promise<void>;
-  rescanRules: () => Promise<void>;
+  scanOnlyCandidates: () => Promise<void>;
+  cancelScan: () => void;
   refreshDrive: () => Promise<void>;
   refreshHistory: () => Promise<void>;
   toggleRule: (ruleId: string) => void;
   selectSafeRules: () => void;
+  selectRuleGroup: (risk: RiskLevel) => void;
+  clearRuleGroup: (risk: RiskLevel) => void;
   clearRuleSelection: () => void;
   toggleCandidate: (candidateId: string) => void;
   setCandidateSelection: (candidateIds: string[]) => void;
@@ -65,6 +82,7 @@ interface CleanupState {
 
 let bootstrapPromise: Promise<void> | null = null;
 let unsubscribeProgress: (() => void) | null = null;
+let cancelRequested = false;
 
 const DATA_RESET = {
   ready: false,
@@ -78,6 +96,7 @@ const DATA_RESET = {
   report: null,
   candidates: [],
   verdicts: {},
+  candidatesLoaded: false,
   selectedRuleIds: [],
   selectedCandidateIds: [],
   history: [],
@@ -94,6 +113,51 @@ function findItem(report: ScanReport | null, ruleId: string) {
   return report?.items.find((item) => item.ruleId === ruleId);
 }
 
+function persistReport(report: ScanReport, appInfo: AppInfo | null) {
+  if (appInfo) {
+    writeScanCache(report, appInfo.version);
+  }
+}
+
+function persistCandidates(
+  appInfo: AppInfo | null,
+  candidates: AiCandidate[],
+  verdicts: Record<string, AiVerdict>,
+) {
+  if (appInfo) {
+    writeCandidateCache(candidates, verdicts, appInfo.version, appInfo.sessionId);
+  }
+}
+
+function applyRuleCleanResult(report: ScanReport, result: CleanResult): ScanReport {
+  const cleaned = new Map(result.items.map((item) => [item.id, item]));
+  const items = report.items.map((item) => {
+    const handled = cleaned.get(item.ruleId);
+
+    if (!handled) {
+      return item;
+    }
+
+    const bytes = Math.max(0, item.bytes - handled.bytes);
+    const fileCount = Math.max(0, item.fileCount - handled.fileCount);
+    const hasFailures = handled.failedCount > 0;
+
+    return {
+      ...item,
+      bytes,
+      fileCount,
+      exists: hasFailures ? item.exists : bytes > 0,
+    };
+  });
+
+  return {
+    ...report,
+    items,
+    totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    totalFiles: items.reduce((sum, item) => sum + item.fileCount, 0),
+  };
+}
+
 export const useCleanup = create<CleanupState>()((set, get) => ({
   ...DATA_RESET,
   bootstrap: () => {
@@ -105,6 +169,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       try {
         unsubscribeProgress?.();
         unsubscribeProgress = await subscribeScanProgress((progress) => {
+          if (cancelRequested) {
+            return;
+          }
+
           set({
             scanLabel: progress.label,
             scanCurrent: progress.current,
@@ -118,15 +186,38 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           apiGetHistory(),
         ]);
 
+        const cached = readScanCache(appInfo.version);
+        const cachedCandidates = readCandidateCache(appInfo.version, appInfo.sessionId);
+        const report = cached
+          ? { ...cached.report, isAdmin: drive.isAdmin }
+          : null;
+
         set({
           appInfo,
           drive,
           history,
+          report,
+          candidates: cachedCandidates?.candidates ?? [],
+          verdicts: cachedCandidates?.verdicts ?? {},
+          candidatesLoaded: Boolean(cachedCandidates),
+          selectedRuleIds: report ? defaultSelectedRuleIds(report) : [],
           ready: true,
           isDesktop: isTauriRuntime(),
           error: null,
         });
-        await get().scanAll();
+
+        // 只有首次运行，或上次扫描已超过自动刷新期限时才自动扫描。
+        // 页面间跳转和普通重新打开都会优先复用本机缓存。
+        const needsAutoScan = !report || !isScanFresh(report.scannedAt);
+        const alreadyAttempted = hasAttemptedAutoScan(
+          appInfo.version,
+          appInfo.sessionId,
+        );
+
+        if (needsAutoScan && !alreadyAttempted) {
+          markAutoScanAttempted(appInfo.version, appInfo.sessionId);
+          await get().scanAll();
+        }
       } catch (error) {
         set({ ready: true, error: getErrorMessage(error) });
       }
@@ -135,10 +226,11 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     return bootstrapPromise;
   },
   scanAll: async () => {
-    if (get().scanning) {
+    if (get().scanning || get().cleaning) {
       return;
     }
 
+    cancelRequested = false;
     set({
       scanning: true,
       error: null,
@@ -148,19 +240,33 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     });
 
     try {
+      await apiBeginScan();
       const report = await apiScanCleanup();
+      const appInfo = get().appInfo;
+
       set({
         report,
         selectedRuleIds: defaultSelectedRuleIds(report),
-        scanLabel: '正在寻找需要 AI 判断的项目…',
       });
+      persistReport(report, appInfo);
+
+      if (cancelRequested) {
+        return;
+      }
 
       const candidates = await apiScanAiCandidates();
+
+      if (cancelRequested) {
+        return;
+      }
+
       set({
         candidates,
         selectedCandidateIds: [],
         verdicts: {},
+        candidatesLoaded: true,
       });
+      persistCandidates(get().appInfo, candidates, {});
 
       try {
         const drive = await apiGetDriveInfo();
@@ -169,35 +275,70 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         // 容量刷新失败不影响清理建议结果。
       }
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      const message = getErrorMessage(error);
+      if (message !== 'SCAN_CANCELLED' && !cancelRequested) {
+        set({ error: message });
+      }
     } finally {
-      set({ scanning: false, scanLabel: '' });
+      set({
+        scanning: false,
+        scanLabel: '',
+        scanCurrent: 0,
+        scanTotal: 0,
+      });
+      cancelRequested = false;
     }
   },
-  rescanRules: async () => {
-    if (get().scanning) {
+  scanOnlyCandidates: async () => {
+    if (get().scanning || get().cleaning) {
       return;
     }
 
+    cancelRequested = false;
     set({
       scanning: true,
       error: null,
-      scanLabel: '正在重新扫描清理建议…',
+      scanLabel: '正在查找 AI 候选项目',
       scanCurrent: 0,
       scanTotal: 0,
     });
 
     try {
-      const report = await apiScanCleanup();
+      await apiBeginScan();
+      const candidates = await apiScanAiCandidates();
+
+      if (cancelRequested) {
+        return;
+      }
+
       set({
-        report,
-        selectedRuleIds: defaultSelectedRuleIds(report),
+        candidates,
+        selectedCandidateIds: [],
+        verdicts: {},
+        candidatesLoaded: true,
       });
+      persistCandidates(get().appInfo, candidates, {});
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      const message = getErrorMessage(error);
+      if (message !== 'SCAN_CANCELLED' && !cancelRequested) {
+        set({ error: message });
+      }
     } finally {
-      set({ scanning: false, scanLabel: '' });
+      set({
+        scanning: false,
+        scanLabel: '',
+        scanCurrent: 0,
+        scanTotal: 0,
+      });
+      cancelRequested = false;
     }
+  },
+  cancelScan: () => {
+    cancelRequested = true;
+    set({ scanLabel: '正在停止扫描…' });
+    void apiCancelScan().catch(() => {
+      // 取消失败时后端扫描最终结束，界面会自行恢复。
+    });
   },
   refreshDrive: async () => {
     try {
@@ -244,6 +385,43 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         .map((item) => item.ruleId),
     });
   },
+  selectRuleGroup: (risk) => {
+    const report = get().report;
+    if (!report) {
+      return;
+    }
+
+    const groupIds = report.items
+      .filter(
+        (item) =>
+          item.risk === risk && isSelectable(item, report.isAdmin),
+      )
+      .map((item) => item.ruleId);
+
+    set((state) => ({
+      selectedRuleIds: Array.from(
+        new Set([...state.selectedRuleIds, ...groupIds]),
+      ),
+    }));
+  },
+  clearRuleGroup: (risk) => {
+    const report = get().report;
+    if (!report) {
+      return;
+    }
+
+    const groupIds = new Set(
+      report.items
+        .filter((item) => item.risk === risk)
+        .map((item) => item.ruleId),
+    );
+
+    set((state) => ({
+      selectedRuleIds: state.selectedRuleIds.filter(
+        (id) => !groupIds.has(id),
+      ),
+    }));
+  },
   clearRuleSelection: () => set({ selectedRuleIds: [] }),
   toggleCandidate: (candidateId) => {
     set((state) => ({
@@ -269,7 +447,11 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const ids = get().candidates.map((candidate) => candidate.id);
 
     if (ids.length === 0) {
-      set({ error: '没有待研判的候选项。' });
+      set({
+        error: get().candidatesLoaded
+          ? '没有待研判的候选项。'
+          : 'AI 候选列表尚未加载，请先重新查找候选。',
+      });
       return null;
     }
 
@@ -277,13 +459,12 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 
     try {
       const verdicts = await apiLlmAnalyze(config, ids);
-      set((state) => {
-        const merged = { ...state.verdicts };
-        for (const verdict of verdicts) {
-          merged[verdict.id] = verdict;
-        }
-        return { verdicts: merged };
-      });
+      const merged = { ...get().verdicts };
+      for (const verdict of verdicts) {
+        merged[verdict.id] = verdict;
+      }
+      set({ verdicts: merged });
+      persistCandidates(get().appInfo, get().candidates, merged);
       return verdicts;
     } catch (error) {
       set({ error: getErrorMessage(error) });
@@ -305,6 +486,22 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 
     try {
       const result = await apiCleanRules(ids, mode === 'permanent');
+      const state = get();
+
+      if (state.report) {
+        const updated = applyRuleCleanResult(state.report, result);
+        const completed = new Set(
+          result.items
+            .filter((item) => item.failedCount === 0)
+            .map((item) => item.id),
+        );
+        const selectedRuleIds = state.selectedRuleIds.filter(
+          (id) => !completed.has(id),
+        );
+
+        set({ report: updated, selectedRuleIds });
+        persistReport(updated, state.appInfo);
+      }
 
       const [driveResult, historyResult] = await Promise.allSettled([
         apiGetDriveInfo(),
@@ -318,7 +515,6 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         set({ history: historyResult.value });
       }
 
-      await get().rescanRules();
       return result;
     } catch (error) {
       set({ error: getErrorMessage(error) });
@@ -356,6 +552,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           verdicts,
         };
       });
+      persistCandidates(get().appInfo, get().candidates, get().verdicts);
 
       const [driveResult, historyResult] = await Promise.allSettled([
         apiGetDriveInfo(),
@@ -392,5 +589,7 @@ export function resetCleanupStore() {
   unsubscribeProgress?.();
   unsubscribeProgress = null;
   bootstrapPromise = null;
+  cancelRequested = false;
+  clearScanCaches();
   useCleanup.setState(DATA_RESET);
 }

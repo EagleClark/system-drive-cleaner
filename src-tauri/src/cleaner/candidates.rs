@@ -1,16 +1,15 @@
 use crate::cleaner::clean::{delete_tree, recycle_entry, FailureSink};
 use crate::cleaner::platform::{
-  env_path, is_critical_or_ancestor, is_reparse_point, is_within, modified_millis, now_millis,
-  path_is_same_or_ancestor, normalize_for_compare,
+  env_path, is_critical_or_ancestor, is_reparse_point, is_within, modified_millis,
+  normalize_for_compare, now_millis, path_is_same_or_ancestor,
 };
 use crate::cleaner::rules::{all_rules, expand_rule_paths};
-use crate::cleaner::scan::measure_paths;
-use crate::cleaner::types::{
-  AiCandidate, CleanResult, CleanedItemResult, CleanMethod,
-};
+use crate::cleaner::scan::measure_paths_with_cancel;
+use crate::cleaner::types::{AiCandidate, CleanMethod, CleanResult, CleanedItemResult};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
@@ -26,12 +25,18 @@ pub struct CandidateStore(pub Mutex<Vec<AiCandidate>>);
 
 impl CandidateStore {
   pub fn replace(&self, candidates: Vec<AiCandidate>) {
-    let mut guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = self
+      .0
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
     *guard = candidates;
   }
 
   pub fn find(&self, ids: &[String]) -> Vec<AiCandidate> {
-    let guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = self
+      .0
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
     ids
       .iter()
       .filter_map(|id| guard.iter().find(|candidate| &candidate.id == id).cloned())
@@ -39,7 +44,10 @@ impl CandidateStore {
   }
 
   pub fn remove(&self, ids: &[String]) {
-    let mut guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = self
+      .0
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.retain(|candidate| !ids.contains(&candidate.id));
   }
 }
@@ -179,10 +187,14 @@ impl CandidateCollector {
   }
 }
 
-fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector) {
+fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector, cancel: &AtomicBool) {
   let mut stack: Vec<(PathBuf, usize)> = vec![(base.to_path_buf(), 0)];
 
   while let Some((directory, depth)) = stack.pop() {
+    if cancel.load(Ordering::Relaxed) {
+      return;
+    }
+
     if depth >= 4 {
       continue;
     }
@@ -192,6 +204,10 @@ fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector) {
     };
 
     for entry in entries.flatten() {
+      if cancel.load(Ordering::Relaxed) {
+        return;
+      }
+
       let path = entry.path();
       let Ok(metadata) = fs::symlink_metadata(&path) else {
         continue;
@@ -216,7 +232,7 @@ fn collect_cache_candidates(base: &Path, collector: &mut CandidateCollector) {
         .unwrap_or_default();
 
       if looks_like_cache_name(&name_lower) {
-        let measured = measure_paths(&path, true);
+        let measured = measure_paths_with_cancel(&path, true, Some(cancel));
         let age = age_days(measured.newest_modified_at, collector.now);
 
         if measured.bytes >= CACHE_MIN_BYTES && age >= CACHE_MIN_AGE_DAYS {
@@ -262,7 +278,11 @@ fn large_file_source(extension: &str) -> Option<&'static str> {
   }
 }
 
-fn collect_large_file_candidates(root: &Path, collector: &mut CandidateCollector) {
+fn collect_large_file_candidates(
+  root: &Path,
+  collector: &mut CandidateCollector,
+  cancel: &AtomicBool,
+) {
   if !root.is_dir() {
     return;
   }
@@ -270,11 +290,19 @@ fn collect_large_file_candidates(root: &Path, collector: &mut CandidateCollector
   let mut stack = vec![root.to_path_buf()];
 
   while let Some(directory) = stack.pop() {
+    if cancel.load(Ordering::Relaxed) {
+      return;
+    }
+
     let Ok(entries) = fs::read_dir(&directory) else {
       continue;
     };
 
     for entry in entries.flatten() {
+      if cancel.load(Ordering::Relaxed) {
+        return;
+      }
+
       let path = entry.path();
       let Ok(metadata) = fs::symlink_metadata(&path) else {
         continue;
@@ -328,10 +356,7 @@ fn collect_large_file_candidates(root: &Path, collector: &mut CandidateCollector
   }
 }
 
-fn finish_candidates(
-  cache: Vec<AiCandidate>,
-  files: Vec<AiCandidate>,
-) -> Vec<AiCandidate> {
+fn finish_candidates(cache: Vec<AiCandidate>, files: Vec<AiCandidate>) -> Vec<AiCandidate> {
   let mut cache = cache;
   cache.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
   cache.truncate(CACHE_CANDIDATE_LIMIT);
@@ -349,12 +374,20 @@ fn finish_candidates(
 
 /// 从 AppData 中寻找长期未变化的大缓存/日志，以及 Downloads/Desktop 中
 /// 较大的旧安装包、压缩包和镜像。只读取元数据，不读取文件内容。
-pub fn scan_candidates_sync() -> Vec<AiCandidate> {
+pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, String> {
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
+  }
+
   let mut all = CandidateCollector::new();
 
   for variable in ["LOCALAPPDATA", "APPDATA"] {
     if let Some(base) = env_path(variable) {
-      collect_cache_candidates(&base, &mut all);
+      collect_cache_candidates(&base, &mut all, cancel);
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+      return Err("SCAN_CANCELLED".into());
     }
   }
 
@@ -362,13 +395,17 @@ pub fn scan_candidates_sync() -> Vec<AiCandidate> {
 
   if let Some(profile) = env_path("USERPROFILE") {
     for child in ["Downloads", "Desktop"] {
-      collect_large_file_candidates(&profile.join(child), &mut file_collector);
+      collect_large_file_candidates(&profile.join(child), &mut file_collector, cancel);
     }
+  }
+
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
   }
 
   let cache_candidates = all.candidates;
   let file_candidates = file_collector.candidates;
-  finish_candidates(cache_candidates, file_candidates)
+  Ok(finish_candidates(cache_candidates, file_candidates))
 }
 
 pub fn candidate_ids(store: &CandidateStore, ids: &[String]) -> Result<Vec<AiCandidate>, String> {
@@ -501,6 +538,12 @@ mod tests {
     assert!(looks_like_cache_name("logs"));
     assert!(!looks_like_cache_name("Chrome"));
     assert!(!looks_like_cache_name("settings"));
+  }
+
+  #[test]
+  fn cancelled_candidate_scan_returns_error() {
+    let cancel = AtomicBool::new(true);
+    assert_eq!(scan_candidates_sync(&cancel).unwrap_err(), "SCAN_CANCELLED");
   }
 
   #[test]

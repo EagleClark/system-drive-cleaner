@@ -5,11 +5,13 @@ import {
   DeleteOutlined,
   FileOutlined,
   FolderOutlined,
+  FolderOpenOutlined,
   QuestionCircleOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
-import { Checkbox } from 'antd';
-import { formatAge, formatBytes, formatCount } from '../../lib/format';
+import { App, Checkbox } from 'antd';
+import { apiRevealPath } from '../../lib/api/cleaner';
+import { formatAge, formatBytes, formatCount, getErrorMessage } from '../../lib/format';
 import { AI_RISK_LABELS, AI_VERDICT_META } from '../../lib/labels';
 import type { AiCandidate, AiVerdict } from '../../lib/types';
 
@@ -39,10 +41,19 @@ export function CandidateRow({
   disabled: boolean;
   onToggle: (candidateId: string) => void;
 }) {
+  const { message } = App.useApp();
   const verdictKey = verdict?.verdict ?? 'none';
   const verdictLabel = verdict
     ? AI_VERDICT_META[verdict.verdict].label
     : '等待 AI 研判';
+
+  const openLocation = async () => {
+    try {
+      await apiRevealPath(candidate.path);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    }
+  };
 
   return (
     <div
@@ -75,6 +86,18 @@ export function CandidateRow({
           <span className="meta-dot" />
           <span>{formatCount(candidate.fileCount)} 个文件</span>
         </div>
+        <button
+          type="button"
+          className="candidate-open-button"
+          title="在资源管理器中查看"
+          onClick={() => {
+            void openLocation();
+          }}
+          data-testid={`candidate-open-${candidate.id}`}
+        >
+          <FolderOpenOutlined />
+          {candidate.kind === 'folder' ? '打开文件夹' : '在文件夹中显示'}
+        </button>
       </div>
 
       <div className={`candidate-verdict verdict-${verdictKey}`}>

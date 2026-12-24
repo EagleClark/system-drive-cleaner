@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AiReviewPage from '@/app/ai-review/page';
+import AboutPage from '@/app/about/page';
 import CleanupPage from '@/app/cleanup/page';
 import HistoryPage from '@/app/history/page';
 import DashboardPage from '@/app/page';
@@ -67,6 +68,21 @@ describe('清理建议', () => {
     });
     expect(screen.getByText('清理完成')).toBeInTheDocument();
   });
+
+  it('可以按风险大类一键全选与取消', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<CleanupPage />);
+
+    await user.click(screen.getByTestId('select-group-caution'));
+    expect(screen.getByTestId('rule-checkbox-npm-cache')).toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-recycle-bin')).toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-windows-update-cache')).toBeDisabled();
+
+    await user.click(screen.getByTestId('clear-group-caution'));
+    expect(screen.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-recycle-bin')).not.toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-user-temp')).toBeChecked();
+  });
 });
 
 describe('AI 研判', () => {
@@ -115,5 +131,18 @@ describe('清理记录与设置', () => {
 
     const stored = JSON.parse(window.localStorage.getItem('drivetidy-llm') ?? '{}');
     expect(stored.config.apiKey).toBe('sk-local-test');
+  });
+
+  it('设置与关于页面内容分离', () => {
+    const settings = renderWithAntd(<SettingsPage />);
+    expect(settings.queryByText('许可证与使用边界')).not.toBeInTheDocument();
+    expect(settings.queryByTestId('open-repository')).not.toBeInTheDocument();
+    settings.unmount();
+
+    renderWithAntd(<AboutPage />);
+    expect(screen.getByText('隐私与数据')).toBeInTheDocument();
+    expect(screen.getByText('许可证与使用边界')).toBeInTheDocument();
+    expect(screen.getByTestId('open-repository')).toBeInTheDocument();
+    expect(screen.queryByTestId('llm-endpoint')).not.toBeInTheDocument();
   });
 });

@@ -5,11 +5,13 @@ use std::fs;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::UI::Shell::{
-  IsUserAnAdmin, SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW,
+  IsUserAnAdmin, SHEmptyRecycleBinW, SHQueryRecycleBinW, ShellExecuteW, SHQUERYRBINFO,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -20,6 +22,15 @@ pub fn now_millis() -> u64 {
     .duration_since(UNIX_EPOCH)
     .map(|duration| duration.as_millis() as u64)
     .unwrap_or_default()
+}
+
+/// 当前应用进程的会话标识。同一进程内的页面重新加载保持不变，
+/// 应用重启后变化，用来判断缓存中的 AI 候选是否仍对应当前后端状态。
+pub fn session_id() -> &'static str {
+  static SESSION: OnceLock<String> = OnceLock::new();
+  SESSION
+    .get_or_init(|| format!("{}-{}", std::process::id(), now_millis()))
+    .as_str()
 }
 
 #[cfg(test)]
@@ -273,6 +284,38 @@ pub fn empty_recycle_bin() -> Result<(), String> {
   }
 }
 
+pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
+  if !path.exists() {
+    return Err(format!("路径不存在：{}", path.display()));
+  }
+
+  let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+  let target = canonical.to_string_lossy();
+  let target = target.strip_prefix(r"\\?\").unwrap_or(&target);
+
+  let mut command = Command::new("explorer.exe");
+
+  if canonical.is_dir() {
+    command.arg(target);
+  } else {
+    #[cfg(windows)]
+    {
+      use std::os::windows::process::CommandExt;
+      command.raw_arg(format!("/select,\"{}\"", target));
+    }
+    #[cfg(not(windows))]
+    {
+      let parent = canonical.parent().unwrap_or(&canonical);
+      command.arg(parent);
+    }
+  }
+
+  command
+    .spawn()
+    .map_err(|error| format!("无法打开资源管理器：{error}"))?;
+  Ok(())
+}
+
 /// 查询 C 盘回收站的总大小与项目数量。失败时返回 None，由调用方退回目录遍历。
 pub fn recycle_bin_info() -> Option<(u64, u64)> {
   let root = wide(r"C:\");
@@ -285,10 +328,7 @@ pub fn recycle_bin_info() -> Option<(u64, u64)> {
   let result = unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut info) };
 
   if result >= 0 {
-    Some((
-      info.i64Size.max(0) as u64,
-      info.i64NumItems.max(0) as u64,
-    ))
+    Some((info.i64Size.max(0) as u64, info.i64NumItems.max(0) as u64))
   } else {
     None
   }
@@ -303,7 +343,9 @@ mod tests {
     assert!(is_critical_or_ancestor(Path::new(r"C:\")));
     assert!(is_critical_or_ancestor(Path::new(r"C:\Windows")));
     assert!(is_critical_or_ancestor(Path::new(r"C:\Users")));
-    assert!(!is_critical_or_ancestor(Path::new(r"C:\Users\Public\Downloads\example.tmp")));
+    assert!(!is_critical_or_ancestor(Path::new(
+      r"C:\Users\Public\Downloads\example.tmp"
+    )));
   }
 
   #[test]
@@ -322,5 +364,17 @@ mod tests {
       Path::new(r"C:\Users\Foobar\AppData\Local\Cache"),
       Path::new(r"C:\Users\Foo")
     ));
+  }
+
+  #[test]
+  fn session_identifier_is_stable_and_non_empty() {
+    let first = session_id();
+    assert!(!first.is_empty());
+    assert_eq!(first, session_id());
+  }
+
+  #[test]
+  fn revealing_missing_path_fails() {
+    assert!(reveal_in_explorer(Path::new(r"C:\DriveTidy-path-that-does-not-exist")).is_err());
   }
 }

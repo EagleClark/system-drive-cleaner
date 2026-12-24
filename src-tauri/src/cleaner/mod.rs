@@ -8,18 +8,34 @@ pub mod scan;
 pub mod types;
 
 use candidates::CandidateStore;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 use types::{
   AiCandidate, AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig, ScanProgress,
   ScanReport,
 };
-use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Clone, Default)]
+pub struct ScanCancel(Arc<AtomicBool>);
+
+impl ScanCancel {
+  pub fn reset(&self) {
+    self.0.store(false, Ordering::SeqCst);
+  }
+
+  pub fn cancel(&self) {
+    self.0.store(true, Ordering::SeqCst);
+  }
+
+  pub fn flag(&self) -> Arc<AtomicBool> {
+    self.0.clone()
+  }
+}
 
 fn history_mode(result: &CleanResult) -> String {
-  let mut modes: Vec<&str> = result
-    .items
-    .iter()
-    .map(|item| item.mode.as_str())
-    .collect();
+  let mut modes: Vec<&str> = result.items.iter().map(|item| item.mode.as_str()).collect();
   modes.sort_unstable();
   modes.dedup();
 
@@ -47,6 +63,7 @@ pub fn get_app_info() -> AppInfo {
     description: "Windows C 盘分级清理与 LLM 辅助研判工具".into(),
     repository: "https://github.com/EagleClark/system-drive-cleaner".into(),
     is_admin: platform::is_user_admin(),
+    session_id: platform::session_id().into(),
   }
 }
 
@@ -56,9 +73,21 @@ pub fn get_drive_info() -> Result<DriveInfo, String> {
 }
 
 #[tauri::command]
+pub fn begin_scan(cancel: State<'_, ScanCancel>) {
+  cancel.reset();
+}
+
+#[tauri::command]
+pub fn cancel_scan(cancel: State<'_, ScanCancel>) {
+  cancel.cancel();
+}
+
+#[tauri::command]
 pub async fn scan_cleanup(app: AppHandle) -> Result<ScanReport, String> {
+  let cancel = app.state::<ScanCancel>().flag();
+
   tauri::async_runtime::spawn_blocking(move || {
-    scan::scan_cleanup_sync(|current, total, label| {
+    scan::scan_cleanup_sync(&cancel, |current, total, label| {
       let _ = app.emit(
         "scan-progress",
         ScanProgress {
@@ -71,11 +100,12 @@ pub async fn scan_cleanup(app: AppHandle) -> Result<ScanReport, String> {
     })
   })
   .await
-  .map_err(|error| format!("扫描任务失败：{error}"))
+  .map_err(|error| format!("扫描任务失败：{error}"))?
 }
 
 #[tauri::command]
 pub async fn scan_ai_candidates(app: AppHandle) -> Result<Vec<AiCandidate>, String> {
+  let cancel = app.state::<ScanCancel>().flag();
   let progress_app = app.clone();
   let candidates = tauri::async_runtime::spawn_blocking(move || {
     let _ = progress_app.emit(
@@ -84,11 +114,11 @@ pub async fn scan_ai_candidates(app: AppHandle) -> Result<Vec<AiCandidate>, Stri
         phase: "candidates".into(),
         current: 0,
         total: 1,
-        label: "正在寻找长期未变化的缓存与大文件".into(),
+        label: "正在查找 AI 候选项目".into(),
       },
     );
 
-    let candidates = candidates::scan_candidates_sync();
+    let candidates = candidates::scan_candidates_sync(&cancel)?;
 
     let _ = progress_app.emit(
       "scan-progress",
@@ -96,18 +126,16 @@ pub async fn scan_ai_candidates(app: AppHandle) -> Result<Vec<AiCandidate>, Stri
         phase: "candidates".into(),
         current: 1,
         total: 1,
-        label: "候选项目扫描完成".into(),
+        label: "AI 候选扫描完成".into(),
       },
     );
 
-    candidates
+    Ok::<Vec<AiCandidate>, String>(candidates)
   })
   .await
-  .map_err(|error| format!("候选项目扫描失败：{error}"))?;
+  .map_err(|error| format!("候选项目扫描失败：{error}"))??;
 
-  app
-    .state::<CandidateStore>()
-    .replace(candidates.clone());
+  app.state::<CandidateStore>().replace(candidates.clone());
 
   Ok(candidates)
 }
@@ -175,6 +203,11 @@ pub fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
   platform::relaunch_as_admin()?;
   app.exit(0);
   Ok(())
+}
+
+#[tauri::command]
+pub fn reveal_path(path: String) -> Result<(), String> {
+  platform::reveal_in_explorer(Path::new(&path))
 }
 
 #[cfg(test)]

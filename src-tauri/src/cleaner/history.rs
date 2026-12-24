@@ -44,11 +44,7 @@ pub fn save_to_file(path: &Path, entries: &[HistoryEntry]) -> Result<(), String>
 
   let contents = serde_json::to_string_pretty(entries)
     .map_err(|error| format!("无法序列化清理记录：{error}"))?;
-  let temporary = path.with_extension(format!(
-    "json.tmp.{}.{}",
-    std::process::id(),
-    now_millis()
-  ));
+  let temporary = path.with_extension(format!("json.tmp.{}.{}", std::process::id(), now_millis()));
 
   fs::write(&temporary, contents).map_err(|error| format!("无法写入清理记录：{error}"))?;
 
@@ -60,11 +56,7 @@ pub fn save_to_file(path: &Path, entries: &[HistoryEntry]) -> Result<(), String>
   Ok(())
 }
 
-pub fn append_entry(
-  source: &str,
-  mode: &str,
-  result: &CleanResult,
-) -> Result<u64, String> {
+pub fn append_entry(source: &str, mode: &str, result: &CleanResult) -> Result<u64, String> {
   let path = history_file()?;
   let timestamp = now_millis();
   let entry = HistoryEntry {
@@ -75,14 +67,12 @@ pub fn append_entry(
     bytes: result.bytes,
     item_count: result.items.len(),
     failed_count: result.failed_count,
-    titles: result
-      .items
-      .iter()
-      .map(|item| item.title.clone())
-      .collect(),
+    titles: result.items.iter().map(|item| item.title.clone()).collect(),
   };
 
-  let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  let _guard = lock()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
   let mut entries = load_from_file(&path);
   entries.insert(0, entry);
   entries.truncate(100);
@@ -93,13 +83,17 @@ pub fn append_entry(
 
 pub fn list_history() -> Result<Vec<HistoryEntry>, String> {
   let path = history_file()?;
-  let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  let _guard = lock()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
   Ok(load_from_file(&path))
 }
 
 pub fn clear_history() -> Result<(), String> {
   let path = history_file()?;
-  let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  let _guard = lock()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
   save_to_file(&path, &[])
 }
 

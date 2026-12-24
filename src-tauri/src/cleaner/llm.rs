@@ -48,8 +48,7 @@ fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String>
     .map(str::trim)
     .filter(|proxy| !proxy.is_empty())
   {
-    let proxy = reqwest::Proxy::all(proxy)
-      .map_err(|error| format!("代理地址无效：{error}"))?;
+    let proxy = reqwest::Proxy::all(proxy).map_err(|error| format!("代理地址无效：{error}"))?;
     builder = builder.proxy(proxy);
   }
 
@@ -180,13 +179,9 @@ fn extract_json(text: &str) -> Option<Value> {
   } else {
     parse_object().or_else(parse_array)
   }
-
 }
 
-pub fn parse_verdicts(
-  content: &str,
-  candidates: &[AiCandidate],
-) -> Result<Vec<AiVerdict>, String> {
+pub fn parse_verdicts(content: &str, candidates: &[AiCandidate]) -> Result<Vec<AiVerdict>, String> {
   let Some(value) = extract_json(content) else {
     return Err("无法从 AI 返回内容中解析 JSON。".into());
   };
@@ -203,7 +198,10 @@ pub fn parse_verdicts(
     _ => Vec::new(),
   };
 
-  let valid_ids: HashSet<&str> = candidates.iter().map(|candidate| candidate.id.as_str()).collect();
+  let valid_ids: HashSet<&str> = candidates
+    .iter()
+    .map(|candidate| candidate.id.as_str())
+    .collect();
   let mut seen = HashSet::new();
   let mut verdicts = Vec::new();
 
@@ -357,7 +355,10 @@ pub async fn test_connection(config: &LlmConfig) -> Result<String, String> {
     .map_err(|error| format!("LLM 返回的不是有效 JSON：{error}"))?;
   let content = message_content(&value).unwrap_or("OK");
 
-  Ok(format!("连接成功：{}", content.chars().take(80).collect::<String>()))
+  Ok(format!(
+    "连接成功：{}",
+    content.chars().take(80).collect::<String>()
+  ))
 }
 
 #[cfg(test)]
@@ -418,7 +419,8 @@ mod tests {
   #[test]
   fn parsers_handle_plain_arrays() {
     let candidates = vec![candidate("cand-1")];
-    let content = r#"[{"id":"cand-1","verdict":"keep","confidence":0.95,"reason":"个人文件","risk":"high"}]"#;
+    let content =
+      r#"[{"id":"cand-1","verdict":"keep","confidence":0.95,"reason":"个人文件","risk":"high"}]"#;
     let verdicts = parse_verdicts(content, &candidates).unwrap();
     assert_eq!(verdicts[0].verdict, "keep");
   }

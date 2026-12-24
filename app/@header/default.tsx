@@ -4,6 +4,7 @@ import {
   HddOutlined,
   LoadingOutlined,
   ReloadOutlined,
+  StopOutlined,
 } from '@ant-design/icons';
 import { usePathname } from 'next/navigation';
 import { ROUTER_MAP } from '../lib/constant';
@@ -23,6 +24,15 @@ export default function Header() {
 
   const percent =
     scanTotal > 0 ? Math.min(100, Math.round((scanCurrent / scanTotal) * 100)) : 0;
+
+  const handleScanAction = () => {
+    if (scanning) {
+      useCleanup.getState().cancelScan();
+      return;
+    }
+
+    void useCleanup.getState().scanAll();
+  };
 
   return (
     <div className="app-header-inner">
@@ -49,16 +59,14 @@ export default function Header() {
         )}
         <button
           type="button"
-          className="header-scan-button"
-          onClick={() => {
-            void useCleanup.getState().scanAll();
-          }}
-          disabled={!ready || scanning || cleaning}
-          title="重新扫描清理建议与候选项"
+          className={`header-scan-button${scanning ? ' is-stop' : ''}`}
+          onClick={handleScanAction}
+          disabled={!ready || cleaning}
+          title={scanning ? '停止当前扫描' : '重新扫描清理建议与候选项'}
           data-testid="scan-button"
         >
-          {scanning ? <LoadingOutlined spin /> : <ReloadOutlined />}
-          <span>{scanning ? '扫描中' : '重新扫描'}</span>
+          {scanning ? <StopOutlined /> : <ReloadOutlined />}
+          <span>{scanning ? '停止扫描' : '重新扫描'}</span>
         </button>
       </div>
 

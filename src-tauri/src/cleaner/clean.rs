@@ -1,12 +1,9 @@
 use crate::cleaner::platform::{
-  empty_recycle_bin, is_critical_or_ancestor, is_reparse_point, is_user_admin,
-  recycle_bin_info,
+  empty_recycle_bin, is_critical_or_ancestor, is_reparse_point, is_user_admin, recycle_bin_info,
 };
 use crate::cleaner::rules::{expand_rule_paths, find_rule};
 use crate::cleaner::scan::measure_paths;
-use crate::cleaner::types::{
-  CleanMethod, CleanResult, CleanedItemResult, CleanupRule,
-};
+use crate::cleaner::types::{CleanMethod, CleanResult, CleanedItemResult, CleanupRule};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -121,11 +118,7 @@ fn collect_delete_entries(
 }
 
 /// 永久删除路径（文件或目录），返回实际删除的字节数与文件数。
-pub fn delete_tree(
-  root: &Path,
-  include_root: bool,
-  failures: &mut FailureSink,
-) -> (u64, u64) {
+pub fn delete_tree(root: &Path, include_root: bool, failures: &mut FailureSink) -> (u64, u64) {
   let entries = collect_delete_entries(root, include_root, failures);
   let mut bytes = 0u64;
   let mut files = 0u64;
@@ -138,7 +131,10 @@ pub fn delete_tree(
       if fs::remove_dir(&path).is_err() {
         // 某些重解析点会被识别为文件，尝试另一种删除方式。
         if fs::remove_file(&path).is_err() {
-          failures.record(format!("无法删除目录 {}（可能被占用）", display_path(&path)));
+          failures.record(format!(
+            "无法删除目录 {}（可能被占用）",
+            display_path(&path)
+          ));
         }
       }
     } else {
@@ -153,7 +149,10 @@ pub fn delete_tree(
           if fs::remove_dir(&path).is_ok() {
             continue;
           }
-          failures.record(format!("无法删除文件 {}（可能被占用）", display_path(&path)));
+          failures.record(format!(
+            "无法删除文件 {}（可能被占用）",
+            display_path(&path)
+          ));
         }
       }
     }
@@ -184,10 +183,7 @@ pub(crate) fn recycle_entry(path: &Path, failures: &mut FailureSink) -> (u64, u6
   match trash::delete(path) {
     Ok(()) => (measured.bytes, measured.file_count),
     Err(error) => {
-      failures.record(format!(
-        "无法移入回收站 {}：{error}",
-        display_path(path)
-      ));
+      failures.record(format!("无法移入回收站 {}：{error}", display_path(path)));
       (0, 0)
     }
   }
@@ -215,10 +211,7 @@ fn ensure_safe_root(rule: &CleanupRule, root: &Path) -> Result<(), String> {
   Ok(())
 }
 
-fn clean_rule_contents_permanent(
-  root: &Path,
-  failures: &mut FailureSink,
-) -> (u64, u64) {
+fn clean_rule_contents_permanent(root: &Path, failures: &mut FailureSink) -> (u64, u64) {
   let mut bytes = 0u64;
   let mut files = 0u64;
 
@@ -234,10 +227,7 @@ fn clean_rule_contents_permanent(
   (bytes, files)
 }
 
-fn clean_rule_contents_recycle(
-  root: &Path,
-  failures: &mut FailureSink,
-) -> (u64, u64) {
+fn clean_rule_contents_recycle(root: &Path, failures: &mut FailureSink) -> (u64, u64) {
   let mut bytes = 0u64;
   let mut files = 0u64;
 
@@ -250,11 +240,7 @@ fn clean_rule_contents_recycle(
   (bytes, files)
 }
 
-fn clean_rule_targets(
-  root: &Path,
-  permanent: bool,
-  failures: &mut FailureSink,
-) -> (u64, u64) {
+fn clean_rule_targets(root: &Path, permanent: bool, failures: &mut FailureSink) -> (u64, u64) {
   if permanent {
     delete_tree(root, true, failures)
   } else {
@@ -268,7 +254,10 @@ pub fn clean_rule(rule: &CleanupRule, permanent: bool) -> Result<CleanedItemResu
   }
 
   if rule.requires_admin && !is_user_admin() {
-    return Err(format!("“{}”需要管理员权限，请以管理员身份重新启动。", rule.title));
+    return Err(format!(
+      "“{}”需要管理员权限，请以管理员身份重新启动。",
+      rule.title
+    ));
   }
 
   let paths = expand_rule_paths(rule);

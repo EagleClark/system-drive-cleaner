@@ -2,7 +2,6 @@
 
 import React from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   DashboardOutlined,
@@ -17,6 +16,7 @@ import {
 import { NAV_GROUPS } from '../lib/constant';
 import { useCleanup } from '../lib/store/cleanup';
 import { useTheme } from '../lib/store/theme';
+import { AppLink } from '../components/AppLink';
 
 const NAV_ICONS: Record<string, React.ReactNode> = {
   '/': <DashboardOutlined />,
@@ -24,12 +24,13 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   '/ai-review': <ThunderboltOutlined />,
   '/history': <HistoryOutlined />,
   '/settings': <SettingOutlined />,
+  '/about': <InfoCircleOutlined />,
 };
 
 export default function Aside() {
   const pathname = usePathname();
   const { switchTheme, theme } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.1.0');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.1.1');
 
   return (
     <div className="app-sidebar">
@@ -57,10 +58,9 @@ export default function Aside() {
               const active = pathname === item.href;
 
               return (
-                <Link
+                <AppLink
                   key={item.href}
                   href={item.href}
-                  prefetch={false}
                   title={item.label}
                   data-testid={`nav-${item.href}`}
                   aria-current={active ? 'page' : undefined}
@@ -68,7 +68,7 @@ export default function Aside() {
                 >
                   <span className="app-sidebar-icon">{NAV_ICONS[item.href]}</span>
                   <span className="app-sidebar-label">{item.label}</span>
-                </Link>
+                </AppLink>
               );
             })}
           </div>
@@ -76,16 +76,15 @@ export default function Aside() {
       </nav>
 
       <div className="app-sidebar-footer">
-        <Link
-          href="/settings"
-          prefetch={false}
+        <AppLink
+          href="/about"
           className="app-sidebar-footer-item"
           title="关于与隐私"
           data-testid="about-button"
         >
           <InfoCircleOutlined />
           <span className="app-sidebar-label">关于与隐私</span>
-        </Link>
+        </AppLink>
         <button
           type="button"
           className="app-sidebar-footer-item"

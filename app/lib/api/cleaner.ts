@@ -51,6 +51,18 @@ export async function apiScanCleanup(): Promise<ScanReport> {
   return demoScanReport();
 }
 
+export async function apiBeginScan(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeDesktop<void>('begin_scan');
+  }
+}
+
+export async function apiCancelScan(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeDesktop<void>('cancel_scan');
+  }
+}
+
 export async function apiScanAiCandidates(): Promise<AiCandidate[]> {
   if (isTauriRuntime()) {
     return invokeDesktop<AiCandidate[]>('scan_ai_candidates');
@@ -121,6 +133,13 @@ export async function apiRelaunchAsAdmin(): Promise<void> {
     throw new Error('浏览器演示模式无法以管理员身份重新启动。');
   }
   await invokeDesktop<void>('relaunch_as_admin');
+}
+
+export async function apiRevealPath(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('浏览器演示模式无法打开本机资源管理器。');
+  }
+  await invokeDesktop<void>('reveal_path', { path });
 }
 
 export async function apiOpenExternal(url: string): Promise<void> {

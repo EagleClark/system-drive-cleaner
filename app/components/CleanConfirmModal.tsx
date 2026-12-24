@@ -5,6 +5,7 @@ import {
   DeleteOutlined,
   ExclamationCircleFilled,
   InfoCircleOutlined,
+  LoadingOutlined,
   RollbackOutlined,
 } from '@ant-design/icons';
 import { Button, Checkbox, Modal } from 'antd';
@@ -169,6 +170,13 @@ function ConfirmBody({
           >
             我已确认这些项目不再需要，并理解上述后果。
           </Checkbox>
+        ) : null}
+
+        {processing ? (
+          <div className="confirm-processing" role="status">
+            <LoadingOutlined spin />
+            <span>正在清理，请勿关闭窗口。较大的文件夹可能需要一点时间。</span>
+          </div>
         ) : null}
 
         <div className="confirm-footer">

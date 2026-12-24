@@ -168,4 +168,5 @@ pub struct AppInfo {
   pub description: String,
   pub repository: String,
   pub is_admin: bool,
+  pub session_id: String,
 }

@@ -22,7 +22,11 @@ export const ROUTER_MAP: Record<string, RouteMeta> = {
   },
   '/settings': {
     title: '设置',
-    subtitle: '模型、权限与隐私',
+    subtitle: 'AI、扫描与系统权限',
+  },
+  '/about': {
+    title: '关于与隐私',
+    subtitle: '版本、隐私与许可证',
   },
 };
 

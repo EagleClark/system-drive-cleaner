@@ -1,12 +1,14 @@
 'use client';
 
 import {
+  FolderOpenOutlined,
   InfoCircleOutlined,
   LockOutlined,
   RightOutlined,
 } from '@ant-design/icons';
-import { Checkbox, Tooltip } from 'antd';
-import { formatBytes, formatCount } from '../../lib/format';
+import { App, Checkbox, Tooltip } from 'antd';
+import { apiRevealPath } from '../../lib/api/cleaner';
+import { formatBytes, formatCount, getErrorMessage } from '../../lib/format';
 import type { CleanupItem } from '../../lib/types';
 
 export function CleanupRow({
@@ -22,9 +24,17 @@ export function CleanupRow({
   isAdmin: boolean;
   onToggle: (ruleId: string) => void;
 }) {
+  const { message } = App.useApp();
   const needsAdmin = item.requiresAdmin && !isAdmin;
   const cleanable = item.cleanable && item.exists;
-  const hiddenPaths = Math.max(0, item.paths.length - 3);
+
+  const revealPath = async (path: string) => {
+    try {
+      await apiRevealPath(path);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    }
+  };
 
   return (
     <div
@@ -88,12 +98,21 @@ export function CleanupRow({
             <p>{item.advice}</p>
             {item.paths.length > 0 ? (
               <div className="rule-paths">
-                {item.paths.slice(0, 3).map((path) => (
-                  <code key={path}>{path}</code>
+                {item.paths.map((path, index) => (
+                  <button
+                    key={path}
+                    type="button"
+                    className="rule-path-button"
+                    title="在资源管理器中打开"
+                    onClick={() => {
+                      void revealPath(path);
+                    }}
+                    data-testid={`reveal-path-${item.ruleId}-${index}`}
+                  >
+                    <FolderOpenOutlined />
+                    <span>{path}</span>
+                  </button>
                 ))}
-                {hiddenPaths > 0 ? (
-                  <span className="rule-path-more">另有 {hiddenPaths} 个路径</span>
-                ) : null}
               </div>
             ) : (
               <span className="rule-path-more">没有可自动扫描的路径，请按建议操作。</span>

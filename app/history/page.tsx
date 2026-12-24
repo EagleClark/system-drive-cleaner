@@ -8,7 +8,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { App, Button } from 'antd';
-import Link from 'next/link';
+import { AppLink } from '../components/AppLink';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingPanel } from '../components/LoadingPanel';
 import { PageIntro } from '../components/PageIntro';
@@ -127,9 +127,9 @@ export default function HistoryPage() {
           title="还没有清理记录"
           description="完成一次清理后，这里会留下本机历史，方便你回看当时清理了什么、释放了多少空间。"
           action={
-            <Link href="/cleanup" className="action-link action-link-primary">
+            <AppLink href="/cleanup" className="action-link action-link-primary">
               查看清理建议
-            </Link>
+            </AppLink>
           }
         />
       ) : (

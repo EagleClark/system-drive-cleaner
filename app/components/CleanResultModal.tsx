@@ -2,8 +2,8 @@
 
 import { CheckCircleFilled, HistoryOutlined, WarningFilled } from '@ant-design/icons';
 import { Button, Modal } from 'antd';
-import { useRouter } from 'next/navigation';
 import { formatBytes, formatCount } from '../lib/format';
+import { navigateTo } from '../lib/navigation';
 import type { CleanResult } from '../lib/types';
 
 export function CleanResultModal({
@@ -15,8 +15,6 @@ export function CleanResultModal({
   result: CleanResult | null;
   onClose: () => void;
 }) {
-  const router = useRouter();
-
   if (!result) {
     return null;
   }
@@ -72,7 +70,7 @@ export function CleanResultModal({
             icon={<HistoryOutlined />}
             onClick={() => {
               onClose();
-              router.push('/history');
+              navigateTo('/history');
             }}
           >
             查看清理记录
