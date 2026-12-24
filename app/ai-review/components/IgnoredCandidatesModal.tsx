@@ -43,11 +43,6 @@ export function IgnoredCandidatesModal({
       }
     >
       <div data-testid="ignored-modal">
-        <p className="ignored-copy">
-          这里是你手动标记为“不处理”的项目。它们不会出现在当前候选列表中，也不会被 AI
-          分析或勾选清理；重新查找候选后仍会保持忽略。
-        </p>
-
         {candidates.length === 0 ? (
           <div className="ignored-empty">
             <EyeInvisibleOutlined />

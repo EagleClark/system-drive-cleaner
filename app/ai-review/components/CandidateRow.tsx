@@ -141,11 +141,7 @@ export function CandidateRow({
               {AI_RISK_LABELS[verdict.risk]}
             </span>
           </>
-        ) : (
-          <p className="verdict-reason is-muted">
-            可让模型给出建议，或直接根据路径自行判断。
-          </p>
-        )}
+        ) : null}
       </div>
     </div>
   );

@@ -24,13 +24,13 @@ export function DriveGauge({ percent }: { percent: number }) {
       <svg viewBox="0 0 260 260" aria-hidden="true">
         <defs>
           <linearGradient id="gauge-stroke" x1="20" y1="10" x2="240" y2="250" gradientUnits="userSpaceOnUse">
-            <stop offset="0" stopColor="#e9fff5" />
-            <stop offset="0.55" stopColor="#83e7bd" />
-            <stop offset="1" stopColor="#2ab984" />
+            <stop offset="0" stopColor="var(--gauge-start)" />
+            <stop offset="0.55" stopColor="var(--gauge-mid)" />
+            <stop offset="1" stopColor="var(--gauge-end)" />
           </linearGradient>
           <linearGradient id="gauge-inner" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#ffffff" stopOpacity="0.08" />
-            <stop offset="1" stopColor="#ffffff" stopOpacity="0.01" />
+            <stop offset="0" stopColor="var(--gauge-inner-start)" />
+            <stop offset="1" stopColor="var(--gauge-inner-end)" />
           </linearGradient>
         </defs>
 
@@ -42,8 +42,7 @@ export function DriveGauge({ percent }: { percent: number }) {
             y1={tick.y1}
             x2={tick.x2}
             y2={tick.y2}
-            stroke="#d7f8e7"
-            strokeOpacity="0.24"
+            stroke="var(--gauge-tick)"
             strokeWidth="1.4"
             strokeLinecap="round"
           />
@@ -53,8 +52,7 @@ export function DriveGauge({ percent }: { percent: number }) {
           cy="130"
           r="88"
           fill="none"
-          stroke="#d7f8e7"
-          strokeOpacity="0.10"
+          stroke="var(--gauge-track)"
           strokeWidth="16"
         />
         <circle

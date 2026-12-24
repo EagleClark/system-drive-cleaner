@@ -6,9 +6,7 @@ import {
   ArrowRightOutlined,
   DeleteOutlined,
   EyeInvisibleOutlined,
-  ExperimentOutlined,
   FileSearchOutlined,
-  LockOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   ThunderboltOutlined,
@@ -33,16 +31,7 @@ import { useCleanup } from '../lib/store/cleanup';
 import { requestScanFlow } from '../lib/scanFlow';
 import type { AiCandidate, CleanResult, CleanTransport } from '../lib/types';
 
-const PAGE_TITLE = (
-  <>
-    拿不准的，
-    <br />
-    交给你的模型。
-  </>
-);
-
-const PAGE_DESCRIPTION =
-  '缓存、日志、安装包会平铺研判；体积较大的目录先进入目录树，由你决定下钻到哪层，再让 AI 逐节点判断。AI 只看到元数据，结论不会自动执行。';
+const PAGE_TITLE = 'AI 研判';
 
 function isFlatCandidate(candidate: AiCandidate) {
   return candidate.source !== '大目录' && candidate.source !== '目录树';
@@ -124,9 +113,7 @@ export default function AiReviewPage() {
     return (
       <div className="app-page">
         <PageIntro
-          eyebrow="LLM REVIEW"
           title={PAGE_TITLE}
-          description={PAGE_DESCRIPTION}
         />
         <WorkspaceTabs active="ai-review" />
         <ScanStrip />
@@ -189,9 +176,7 @@ export default function AiReviewPage() {
   return (
     <div className="app-page ai-page">
       <PageIntro
-        eyebrow="LLM REVIEW"
         title={PAGE_TITLE}
-        description={PAGE_DESCRIPTION}
         actions={
           <div className="ai-intro-actions">
             <Button
@@ -228,50 +213,9 @@ export default function AiReviewPage() {
       <ScanStrip />
 
       {!active ? (
-        <div className="ai-config-callout reveal">
-          <span className="ai-config-icon">
-            <SettingOutlined />
-          </span>
-          <div>
-            <strong>
-              {!llmReady
-                ? configured
-                  ? '再填一个 API Key，就可以开始研判'
-                  : '配置一个模型接口，就能开始研判'
-                : 'AI 研判当前已关闭'}
-            </strong>
-            <span>
-              {!llmReady
-                ? configured
-                  ? '远程服务通常需要一个 API Key；本地 Ollama 等无需鉴权的接口可以留空。模型配置完整前，候选查找与 AI 研判都不会开启。'
-                  : '支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 与 Ollama 原生协议。可以先用“获取模型列表”选择模型。'
-                : '你可以在设置中重新开启；关闭时不会查找 AI 候选，也不会向任何模型服务发送数据。'}
-            </span>
-          </div>
-          <AppLink href="/settings" className="action-link action-link-ghost">
-            去设置 <ArrowRightOutlined />
-          </AppLink>
-        </div>
-      ) : null}
-
-      <div className="ai-privacy-note reveal">
-        <LockOutlined />
-        <span>
-          缓存/旧文件候选来自本地的大小、名称、年龄规则预筛；大目录会进入目录树，由你决定展开到哪一层，AI 每次只研判你点击节点的直接子项。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
-          <code>%USERPROFILE%</code>。大目录只在当前用户目录与 AppData 内查找，不会扫描系统目录或
-          Program Files。不会读取或上传文件内容。
-        </span>
-      </div>
-
-      {!active ? (
         <EmptyState
           icon={<SettingOutlined />}
           title={!llmReady ? '先配置模型，再开启 AI 研判' : 'AI 研判当前已关闭'}
-          description={
-            !llmReady
-              ? '模型配置完整之前，候选查找与模型分析不会运行。请在设置中填写接口地址、选择或填写模型，并配置远程服务所需的 API Key。'
-              : '你已在设置中关闭 AI 研判，因此不会查找 AI 候选，也不会向模型发送请求。'
-          }
           action={
             <AppLink href="/settings" className="action-link action-link-primary">
               去设置 <ArrowRightOutlined />
@@ -282,7 +226,6 @@ export default function AiReviewPage() {
         <EmptyState
           icon={<FileSearchOutlined />}
           title="AI 候选列表尚未加载"
-          description="模型已就绪。点击查找 AI 候选；只会扫描候选，不会重新扫描清理建议。"
           action={
             <Button
               type="primary"
@@ -305,14 +248,9 @@ export default function AiReviewPage() {
             >
               <div className="ai-tree-head">
                 <div>
-                  <div className="panel-kicker">DIRECTORY TREE</div>
                   <h2>
-                    <ApartmentOutlined /> 大目录：先下钻，再逐层研判
+                    <ApartmentOutlined /> 大目录
                   </h2>
-                  <p>
-                    大目录不会整块交给模型。打开目录树后由你决定展开到哪一层；AI
-                    每次只研判你点击节点的直接子项，避免一次分析整棵树。
-                  </p>
                 </div>
                 <div className="ai-tree-stats">
                   <strong>{formatCount(largeDirectories.length)}</strong>
@@ -338,28 +276,40 @@ export default function AiReviewPage() {
               <section className="ai-summary panel reveal">
                 <div className="ai-summary-top">
                   <div className="ai-summary-copy">
-                    <div className="panel-kicker">CACHE &amp; FILES</div>
-                    <h2>缓存与旧文件：先让模型排一遍优先级</h2>
-                    <p>
-                      这些项目由本地大小、名称、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
-                      但不会替你勾选或删除任何内容。
-                    </p>
+                    <h2>缓存与旧文件</h2>
                   </div>
-                  <Button
-                    type="primary"
-                    size="large"
-                    icon={<ThunderboltOutlined />}
-                    loading={analyzing}
-                    disabled={!canAnalyze || busy || flatCandidates.length === 0}
-                    onClick={() => {
-                      void handleAnalyze();
-                    }}
-                    data-testid="ai-analyze-button"
-                  >
-                    {analyzedCount > 0
-                      ? `重新分析全部 ${flatCandidates.length} 项`
-                      : `让 AI 分析全部 ${flatCandidates.length} 项`}
-                  </Button>
+                  <div className="ai-summary-actions">
+                    {deleteRecommended.length > 0 ? (
+                      <Button
+                        type="dashed"
+                        icon={<SafetyCertificateOutlined />}
+                        disabled={busy}
+                        onClick={() =>
+                          setCandidateSelection(
+                            deleteRecommended.map((item) => item.id),
+                          )
+                        }
+                        data-testid="ai-bulk-select"
+                      >
+                        勾选建议清理（{deleteRecommended.length}）
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="primary"
+                      size="large"
+                      icon={<ThunderboltOutlined />}
+                      loading={analyzing}
+                      disabled={!canAnalyze || busy || flatCandidates.length === 0}
+                      onClick={() => {
+                        void handleAnalyze();
+                      }}
+                      data-testid="ai-analyze-button"
+                    >
+                      {analyzedCount > 0
+                        ? `重新分析全部 ${flatCandidates.length} 项`
+                        : `让 AI 分析全部 ${flatCandidates.length} 项`}
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="ai-metrics">
@@ -393,28 +343,6 @@ export default function AiReviewPage() {
                   </div>
                 </div>
               </section>
-
-              <div className="candidate-list-head reveal">
-                <div>
-                  <h2>缓存与旧文件</h2>
-                  <span>按体积从大到小排列；AI 建议不会自动勾选任何项目</span>
-                </div>
-                {deleteRecommended.length > 0 ? (
-                  <Button
-                    type="dashed"
-                    icon={<SafetyCertificateOutlined />}
-                    disabled={busy}
-                    onClick={() =>
-                      setCandidateSelection(
-                        deleteRecommended.map((item) => item.id),
-                      )
-                    }
-                    data-testid="ai-bulk-select"
-                  >
-                    勾选 AI 建议清理项（{deleteRecommended.length}）
-                  </Button>
-                ) : null}
-              </div>
 
               <div className="candidate-list">
                 {flatCandidates.map((candidate) => (
@@ -473,7 +401,6 @@ export default function AiReviewPage() {
             <EmptyState
               icon={<FileSearchOutlined />}
               title="没有需要 AI 研判的候选项"
-              description="当前没有可见候选。如果之前把项目标记为“不处理”，可以在右上角的“不处理清单”中恢复；也可以再扫描一次。"
               action={
                 <Button
                   loading={scanning}
@@ -487,17 +414,9 @@ export default function AiReviewPage() {
         </>
       )}
 
-      <div className="ai-disclaimer">
-        <ExperimentOutlined />
-        <span>
-          AI 可能误判，尤其是名称不清晰的项目。任何建议都请结合路径与实际用途确认；清理前仍会二次确认。
-        </span>
-      </div>
-
       <CleanConfirmModal
         open={confirmOpen}
         title="确认清理这些 AI 候选？"
-        intro="以下项目由你手动选择。模型的建议只是辅助，请确认它们确实不再需要。"
         items={confirmItems}
         mode={mode}
         onModeChange={setMode}

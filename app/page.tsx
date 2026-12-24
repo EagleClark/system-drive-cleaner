@@ -4,7 +4,6 @@ import {
   ArrowRightOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
-  EyeOutlined,
   HistoryOutlined,
   LockOutlined,
   RobotOutlined,
@@ -17,7 +16,6 @@ import { DriveGauge } from './components/DriveGauge';
 import { EmptyState } from './components/EmptyState';
 import { LoadingPanel } from './components/LoadingPanel';
 import { PageIntro } from './components/PageIntro';
-import { RelaunchButton } from './components/RelaunchButton';
 import { RiskBadge } from './components/RiskBadge';
 import { ScanStrip } from './components/ScanStrip';
 import { formatBytes, formatCount, formatDateTime, formatPercent } from './lib/format';
@@ -34,7 +32,6 @@ export default function DashboardPage() {
   const history = useCleanup((state) => state.history);
   const scanning = useCleanup((state) => state.scanning);
   const scanLabel = useCleanup((state) => state.scanLabel);
-  const isDesktop = useCleanup((state) => state.isDesktop);
   const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
   const llmConfig = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
@@ -44,15 +41,7 @@ export default function DashboardPage() {
     return (
       <div className="app-page">
         <PageIntro
-          eyebrow="SYSTEM DRIVE · C:"
-          title={
-            <>
-              把空间还给系统，
-              <br />
-              把选择留给你。
-            </>
-          }
-          description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
+          title="空间概览"
         />
         <LoadingPanel />
       </div>
@@ -63,15 +52,7 @@ export default function DashboardPage() {
     return (
       <div className="app-page">
         <PageIntro
-          eyebrow="SYSTEM DRIVE · C:"
-          title={
-            <>
-              把空间还给系统，
-              <br />
-              把选择留给你。
-            </>
-          }
-          description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
+          title="空间概览"
         />
         {scanning ? (
           <>
@@ -82,7 +63,6 @@ export default function DashboardPage() {
           <EmptyState
             icon={<DeleteOutlined />}
             title="还没有扫描结果"
-            description="开始一次扫描，看看 C 盘里有哪些可以安全清理的缓存与临时文件。"
             action={
               <Button
                 type="primary"
@@ -133,26 +113,18 @@ export default function DashboardPage() {
       key: 'safe',
       label: '安全可清理',
       bytes: safe.reduce((sum, item) => sum + item.bytes, 0),
-      color: '#73e4b6',
+      color: 'var(--chart-safe)',
     },
-    { key: 'caution', label: '谨慎可清理', bytes: cautionBytes, color: '#e9b760' },
-    { key: 'manual', label: '人工确认', bytes: manualBytes, color: '#d98263' },
-    { key: 'other', label: '其他已用', bytes: otherUsed, color: '#6d8e80' },
-    { key: 'free', label: '可用空间', bytes: drive.freeBytes, color: '#223b31' },
+    { key: 'caution', label: '谨慎可清理', bytes: cautionBytes, color: 'var(--chart-caution)' },
+    { key: 'manual', label: '人工确认', bytes: manualBytes, color: 'var(--chart-manual)' },
+    { key: 'other', label: '其他已用', bytes: otherUsed, color: 'var(--chart-other)' },
+    { key: 'free', label: '可用空间', bytes: drive.freeBytes, color: 'var(--chart-free)' },
   ];
 
   return (
     <div className="app-page dashboard-page">
       <PageIntro
-        eyebrow="SYSTEM DRIVE · C:"
-        title={
-          <>
-            把空间还给系统，
-            <br />
-            把选择留给你。
-          </>
-        }
-        description="DriveTidy 按安全等级整理 C 盘清理建议，先看清来源，再决定清理；拿不准的，交给你的 LLM。"
+        title="空间概览"
       />
 
       <ScanStrip />
@@ -161,8 +133,7 @@ export default function DashboardPage() {
         <article className="drive-card reveal">
           <div className="drive-card-head">
             <div>
-              <div className="panel-kicker">SYSTEM VOLUME</div>
-              <h2>{drive.drive} 盘空间仪表</h2>
+              <h2>{drive.drive} 盘空间</h2>
             </div>
             <span className={`admin-chip${report.isAdmin ? ' is-admin' : ''}`}>
               {report.isAdmin ? <SafetyCertificateOutlined /> : <LockOutlined />}
@@ -188,16 +159,12 @@ export default function DashboardPage() {
                 <span>可用空间</span>
                 <strong className="is-accent">{formatBytes(drive.freeBytes)}</strong>
               </div>
-              <div className="drive-stat-note">
-                清理前会再次确认。你的文件始终留在本机，扫描不会上传任何文件内容。
-              </div>
             </div>
           </div>
 
           <div className="space-map">
             <div className="space-map-head">
               <span>空间去向</span>
-              <span>按容量估算</span>
             </div>
             <div
               className="space-map-bar"
@@ -240,7 +207,6 @@ export default function DashboardPage() {
         <article className="scan-summary reveal reveal-delay-1">
           <div className="scan-summary-head">
             <div>
-              <div className="panel-kicker">LAST SCAN</div>
               <h2>本次扫描</h2>
             </div>
             <span className="scan-time">
@@ -255,7 +221,7 @@ export default function DashboardPage() {
               {formatBytes(safeAccessibleBytes)}
             </strong>
             <span className="scan-highlight-meta">
-              {formatCount(safeAccessible.length)} 项 · 默认勾选 ·{' '}
+              {formatCount(safeAccessible.length)} 项 ·{' '}
               {formatCount(report.totalFiles)} 个文件已扫描
             </span>
           </div>
@@ -338,7 +304,6 @@ export default function DashboardPage() {
         <article className="panel recent-panel reveal reveal-delay-2">
           <div className="panel-heading">
             <div>
-              <div className="panel-kicker">ACTIVITY</div>
               <h2>最近清理</h2>
             </div>
             <AppLink href="/history" className="text-link">
@@ -349,7 +314,7 @@ export default function DashboardPage() {
           {history.length === 0 ? (
             <div className="history-empty">
               <HistoryOutlined />
-              <span>还没有清理记录。完成一次清理后，会在这里留下本机记录。</span>
+              <span>暂无清理记录</span>
             </div>
           ) : (
             <div className="recent-history-list">
@@ -385,54 +350,6 @@ export default function DashboardPage() {
           )}
         </article>
 
-        <article className="panel safety-panel reveal reveal-delay-3">
-          <div className="panel-heading">
-            <div>
-              <div className="panel-kicker">GUARDRAILS</div>
-              <h2>每次清理前，先过三道关</h2>
-            </div>
-          </div>
-
-          <div className="safety-list">
-            <div className="safety-row">
-              <span className="safety-row-icon">
-                <SafetyCertificateOutlined />
-              </span>
-              <div>
-                <strong>默认只选安全项</strong>
-                <p>临时文件与可重建的缓存才会默认勾选；谨慎与高风险项目需要你手动选择。</p>
-              </div>
-            </div>
-            <div className="safety-row">
-              <span className="safety-row-icon">
-                <EyeOutlined />
-              </span>
-              <div>
-                <strong>后果先看清，再确认</strong>
-                <p>清理前展示每一项的体积、来源与影响，可随时改用“移入回收站”。</p>
-              </div>
-            </div>
-            <div className="safety-row">
-              <span className="safety-row-icon">
-                <RobotOutlined />
-              </span>
-              <div>
-                <strong>AI 只提建议，不自动执行</strong>
-                <p>模型只收到文件名、路径、大小等元数据；任何 AI 建议都需要你手动勾选并确认。</p>
-              </div>
-            </div>
-          </div>
-
-          {!report.isAdmin && safeLocked.length > 0 ? (
-            <div className="safety-admin-row">
-              <div>
-                <strong>系统缓存需要更高权限</strong>
-                <span>以管理员身份重启后，可清理 Windows 临时目录等 {formatCount(safeLocked.length)} 项。</span>
-              </div>
-              {isDesktop ? <RelaunchButton size="small" /> : null}
-            </div>
-          ) : null}
-        </article>
       </section>
     </div>
   );

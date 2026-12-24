@@ -28,27 +28,7 @@ import { useCleanup } from '../lib/store/cleanup';
 import { consumeScanAutostart } from '../lib/scanFlow';
 import type { CleanResult, CleanTransport } from '../lib/types';
 
-const PAGE_TITLE = (
-  <>
-    清理建议，
-    <br />
-    按风险分三层。
-  </>
-);
-
-const PAGE_DESCRIPTION =
-  '安全项默认勾选，谨慎项需要你确认，高风险项只给建议。每项都能展开查看理由与路径，清理前还会再确认。';
-
-const SCAN_TITLE = (
-  <>
-    正在扫描 C 盘，
-    <br />
-    清理建议马上出来。
-  </>
-);
-
-const SCAN_DESCRIPTION =
-  '正在逐项检查内置清理规则与 AI 候选；扫描完成后，这个页面会直接显示清理建议。';
+const PAGE_TITLE = '清理建议';
 
 export default function CleanupPage() {
   const ready = useCleanup((state) => state.ready);
@@ -102,7 +82,7 @@ export default function CleanupPage() {
   if (!ready) {
     return (
       <div className="app-page cleanup-page">
-        <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
+        <PageIntro title={PAGE_TITLE} />
         <WorkspaceTabs active="cleanup" />
         <LoadingPanel />
       </div>
@@ -111,8 +91,6 @@ export default function CleanupPage() {
 
   const scanInProgress = scanning || scanStatus === 'running';
   const scanIncomplete = scanStatus === 'failed' || scanStatus === 'cancelled';
-  const pageTitle = scanInProgress ? SCAN_TITLE : PAGE_TITLE;
-  const pageDescription = scanInProgress ? SCAN_DESCRIPTION : PAGE_DESCRIPTION;
   const isAdmin = report?.isAdmin ?? false;
 
   const selectedItems = items.filter((item) => selectedRuleIds.includes(item.ruleId));
@@ -164,9 +142,7 @@ export default function CleanupPage() {
   return (
     <div className="app-page cleanup-page">
       <PageIntro
-        eyebrow="CLEANUP PLAN"
-        title={pageTitle}
-        description={pageDescription}
+        title={PAGE_TITLE}
         actions={
           report && !scanInProgress ? (
             <div className="cleanup-legend-card">
@@ -201,13 +177,6 @@ export default function CleanupPage() {
               : scanStatus === 'cancelled'
                 ? '上次扫描已停止'
                 : '还没有可展示的清理建议'
-          }
-          description={
-            scanStatus === 'failed'
-              ? '没有可展示的完整结果。请重新扫描一次。'
-              : scanStatus === 'cancelled'
-                ? '扫描已停止，还没有完整结果。请重新扫描一次。'
-                : '先扫描一次 C 盘，DriveTidy 会按风险整理临时文件、缓存与系统项目。'
           }
           action={
             <Button
@@ -257,10 +226,6 @@ export default function CleanupPage() {
           </span>
           <div className="admin-callout-copy">
             <strong>有 {formatCount(lockedItems.length)} 项系统清理需要管理员权限</strong>
-            <span>
-              涉及 {formatBytes(lockedItems.reduce((sum, item) => sum + item.bytes, 0))}
-              。标准权限下这些项目不会被勾选，也无法清理。
-            </span>
           </div>
           {isDesktop ? <RelaunchButton size="small" /> : null}
         </div>
@@ -286,9 +251,6 @@ export default function CleanupPage() {
               style={{ animationDelay: `${groupIndex * 70}ms` }}
             >
               <div className="risk-group-head">
-                <div className="risk-group-index">
-                  0{groupIndex + 1}
-                </div>
                 <div className="risk-group-copy">
                   <div className="risk-group-title-line">
                     <h2>{RISK_META[group.risk].label}</h2>
@@ -296,7 +258,6 @@ export default function CleanupPage() {
                       {formatCount(group.items.length)} 项 · {formatBytes(groupBytes)}
                     </span>
                   </div>
-                  <p>{RISK_META[group.risk].description}</p>
                 </div>
                 {groupSelectable.length > 0 ? (
                   <div className="risk-group-actions">
@@ -386,7 +347,6 @@ export default function CleanupPage() {
       <CleanConfirmModal
         open={confirmOpen}
         title="确认清理这些项目？"
-        intro="以下内容来自本次扫描。你可以先回到列表调整选择，或在此切换清理方式。"
         items={confirmItems}
         mode={mode}
         onModeChange={setMode}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -8,10 +8,8 @@ import {
   CloudDownloadOutlined,
   DownOutlined,
   ExperimentOutlined,
-  HistoryOutlined,
   KeyOutlined,
   LinkOutlined,
-  LockOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   StopOutlined,
@@ -23,23 +21,17 @@ import { formatDateTime, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
 import { requestScanFlow } from '../lib/scanFlow';
+import { LoadingPanel } from '../components/LoadingPanel';
 import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
 import { ScanStrip } from '../components/ScanStrip';
 import {
   isScanFresh,
   nextAutoScanAt,
-  SCAN_AUTO_REFRESH_DAYS,
 } from '../lib/scanPolicy';
 import type { LlmConfig, LlmProtocol } from '../lib/types';
 
-const PAGE_TITLE = (
-  <>
-    模型与边界，
-    <br />
-    由你掌控。
-  </>
-);
+const PAGE_TITLE = '设置';
 
 const PROTOCOL_DEFAULTS: Record<
   LlmProtocol,
@@ -86,18 +78,36 @@ const PROTOCOL_OPTIONS = [
 ];
 
 export default function SettingsPage() {
+  const initialized = useLlm((state) => state.initialized);
+
+  if (!initialized) {
+    return (
+      <div className="app-page settings-page">
+        <PageIntro title={PAGE_TITLE} />
+        <LoadingPanel />
+      </div>
+    );
+  }
+
+  return <SettingsForm />;
+}
+
+function SettingsForm() {
   const { message } = App.useApp();
-  const config = useLlm((state) => state.config);
-  const enabled = useLlm((state) => state.enabled);
-  const modelOptions = useLlm((state) => state.modelOptions);
+  const savedConfig = useLlm((state) => state.config);
+  const savedEnabled = useLlm((state) => state.enabled);
+  const savedModelOptions = useLlm((state) => state.modelOptions);
   const updateConfig = useLlm((state) => state.updateConfig);
-  const setModelOptions = useLlm((state) => state.setModelOptions);
-  const setEnabled = useLlm((state) => state.setEnabled);
+  const persistModelOptions = useLlm((state) => state.setModelOptions);
+  const persistEnabled = useLlm((state) => state.setEnabled);
   const report = useCleanup((state) => state.report);
   const drive = useCleanup((state) => state.drive);
   const scanning = useCleanup((state) => state.scanning);
   const cancelScan = useCleanup((state) => state.cancelScan);
 
+  const [config, setConfig] = useState<LlmConfig>(savedConfig);
+  const [enabled, setEnabled] = useState(savedEnabled);
+  const [modelOptions, setModelOptions] = useState<string[]>(savedModelOptions);
   const [testing, setTesting] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
@@ -107,17 +117,24 @@ export default function SettingsPage() {
 
   const ready = isLlmReady(config);
   const active = isLlmActive(config, enabled);
+  const dirty = useMemo(
+    () =>
+      JSON.stringify({ config, enabled, modelOptions }) !==
+      JSON.stringify({
+        config: savedConfig,
+        enabled: savedEnabled,
+        modelOptions: savedModelOptions,
+      }),
+    [
+      config,
+      enabled,
+      modelOptions,
+      savedConfig,
+      savedEnabled,
+      savedModelOptions,
+    ],
+  );
   const isAdmin = Boolean(drive?.isAdmin);
-  const lockedCount = report
-    ? report.items.filter(
-        (item) =>
-          item.cleanable &&
-          item.exists &&
-          item.requiresAdmin &&
-          !report.isAdmin &&
-          item.bytes > 0,
-      ).length
-    : 0;
 
   const update = (patch: Partial<LlmConfig>) => {
     if (patch.endpoint !== undefined || patch.protocol !== undefined) {
@@ -126,7 +143,7 @@ export default function SettingsPage() {
       setModelPickerOpen(false);
       setModelFetchNote('');
     }
-    updateConfig(patch);
+    setConfig((current) => ({ ...current, ...patch }));
   };
 
   const handleProtocolChange = (protocol: LlmProtocol) => {
@@ -143,6 +160,13 @@ export default function SettingsPage() {
         ? { endpoint: next.endpoint }
         : {}),
     });
+  };
+
+  const handleSave = () => {
+    updateConfig(config);
+    persistModelOptions(modelOptions);
+    persistEnabled(enabled);
+    message.success('模型设置已保存');
   };
 
   const handleTest = async () => {
@@ -196,7 +220,7 @@ export default function SettingsPage() {
     );
     message.success(
       selected.length > 0
-        ? `模型列表已更新（${selected.length} 个）`
+        ? `模型列表已更新（${selected.length} 个），保存后生效`
         : '模型列表已清空',
     );
   };
@@ -236,9 +260,7 @@ export default function SettingsPage() {
   return (
     <div className="app-page settings-page">
       <PageIntro
-        eyebrow="SETTINGS"
         title={PAGE_TITLE}
-        description="配置 AI 连接、扫描策略与系统权限。关于应用本身、隐私与许可证，请查看独立的“关于与隐私”页面。"
       />
 
       <ScanStrip />
@@ -251,8 +273,7 @@ export default function SettingsPage() {
                 <ExperimentOutlined />
               </span>
               <div>
-                <div className="panel-kicker">LLM CONNECTION</div>
-                <h2>AI 研判连接</h2>
+                <h2>模型设置</h2>
               </div>
             </div>
             <div className="settings-switch">
@@ -267,14 +288,6 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="settings-ai-state">
-            {!ready
-              ? '模型未配置完整，AI 研判保持关闭，候选查找也不会运行。'
-              : active
-                ? 'AI 研判已开启：扫描会查找候选，只有点击分析才会调用模型。'
-                : 'AI 研判已关闭：不会查找 AI 候选，也不会调用模型。'}
-          </div>
-
           <div className="settings-field">
             <label htmlFor="llm-protocol">
               <ApiOutlined /> API 协议
@@ -286,11 +299,6 @@ export default function SettingsPage() {
               onChange={(protocol) => handleProtocolChange(protocol as LlmProtocol)}
               data-testid="llm-protocol"
             />
-            <span className="field-hint">
-              选择接口的请求格式。OpenAI Chat Completions 兼容 DeepSeek 等常见服务；OpenAI
-              Responses、Anthropic Messages、Gemini API 使用各自原生格式；Ollama 原生使用
-              <code>/api/chat</code> 与 <code>/api/tags</code>。
-            </span>
           </div>
 
           <div className="settings-field">
@@ -306,7 +314,6 @@ export default function SettingsPage() {
               spellCheck={false}
               data-testid="llm-endpoint"
             />
-            <span className="field-hint">{protocolCopy.endpointHint}</span>
           </div>
 
           <div className="settings-field">
@@ -341,12 +348,9 @@ export default function SettingsPage() {
                 获取模型列表
               </Button>
             </div>
-            <span className="field-hint">
-              {modelFetchNote ||
-                (modelOptions.length > 0
-                  ? `模型列表中有 ${modelOptions.length} 个模型；也可以直接输入其他模型 ID。`
-                  : '获取模型列表后勾选要加入列表的模型；也可以手动输入模型 ID。')}
-            </span>
+            {modelFetchNote ? (
+              <span className="field-hint">{modelFetchNote}</span>
+            ) : null}
           </div>
 
           <div className="settings-field">
@@ -362,9 +366,6 @@ export default function SettingsPage() {
               spellCheck={false}
               data-testid="llm-api-key"
             />
-            <span className="field-hint">
-              Key 只保存在当前设备，不会发送到 DriveTidy 的任何服务器——因为本项目没有服务器。
-            </span>
           </div>
 
           <div className="settings-field">
@@ -380,17 +381,19 @@ export default function SettingsPage() {
               spellCheck={false}
               data-testid="llm-proxy"
             />
-            <span className="field-hint">
-              只有在访问接口需要代理时才填写。不填时使用系统网络配置。
-            </span>
           </div>
 
           <div className="settings-actions">
-            <span className="autosave-note">
-              <CheckCircleOutlined /> 更改会立即保存在本机
-            </span>
             <Button
               type="primary"
+              icon={<CheckCircleOutlined />}
+              disabled={!dirty}
+              onClick={handleSave}
+              data-testid="llm-save-settings"
+            >
+              保存设置
+            </Button>
+            <Button
               icon={<ApiOutlined />}
               loading={testing}
               disabled={!ready}
@@ -402,15 +405,6 @@ export default function SettingsPage() {
               测试连接
             </Button>
           </div>
-
-          <div className="settings-privacy-note">
-            <LockOutlined />
-            <span>
-              测试连接会发送一条极短的“只回复 OK”消息。真实研判时，发送给模型的只有候选项目的元数据，
-              不包含任何文件内容；路径中的用户名会被替换为 <code>%USERPROFILE%</code>。
-              模型列表和“不处理清单”也只保存在本机。
-            </span>
-          </div>
         </section>
 
         <div className="settings-side">
@@ -419,36 +413,14 @@ export default function SettingsPage() {
               <div className="settings-panel-title">
                 <span className="settings-icon">
                   <SyncOutlined />
-                </span>
-                <div>
-                  <div className="panel-kicker">SCAN POLICY</div>
-                  <h2>扫描策略</h2>
-                </div>
+              </span>
+              <div>
+                <h2>扫描策略</h2>
+              </div>
               </div>
             </div>
 
             <div className="policy-list">
-              <div className="policy-row">
-                <span className="policy-icon">
-                  <HistoryOutlined />
-                </span>
-                <div>
-                  <strong>手动为主</strong>
-                  <span>
-                    只有首次运行，或超过 {SCAN_AUTO_REFRESH_DAYS} 天未扫描时才自动扫描。
-                    页面切换和普通重新打开不会重复扫描。
-                  </span>
-                </div>
-              </div>
-              <div className="policy-row">
-                <span className="policy-icon">
-                  <StopOutlined />
-                </span>
-                <div>
-                  <strong>随时可停止</strong>
-                  <span>扫描过程中，顶部和页面内都会出现“停止扫描”按钮。</span>
-                </div>
-              </div>
               <div className="policy-row">
                 <span className="policy-icon">
                   <ClockCircleOutlined />
@@ -503,7 +475,6 @@ export default function SettingsPage() {
                   <SafetyCertificateOutlined />
                 </span>
                 <div>
-                  <div className="panel-kicker">SYSTEM ACCESS</div>
                   <h2>系统权限</h2>
                 </div>
               </div>
@@ -517,22 +488,7 @@ export default function SettingsPage() {
               </span>
             </div>
 
-            <p className="about-copy">
-              {isAdmin
-                ? '当前进程拥有管理员权限，可以清理 Windows 临时目录、传递优化缓存等系统项目。'
-                : '当前为标准权限。部分系统缓存会被锁定，需要在管理员权限下才能清理。'}
-              {lockedCount > 0
-                ? ` 当前有 ${lockedCount} 项系统清理需要管理员权限。`
-                : ''}
-            </p>
-
             {!isAdmin ? <RelaunchButton block /> : null}
-            {isAdmin ? (
-              <div className="settings-admin-note">
-                <SafetyCertificateOutlined />
-                系统清理项已解锁。
-              </div>
-            ) : null}
           </section>
         </div>
       </div>
@@ -552,15 +508,12 @@ export default function SettingsPage() {
               onClick={handleSaveModels}
               data-testid="llm-save-models"
             >
-              保存到模型列表
+              加入列表
             </Button>
           </>
         }
       >
         <div data-testid="llm-model-picker">
-          <p className="model-picker-copy">
-            勾选要出现在模型下拉列表中的模型。未勾选的模型不会显示，但仍可手动输入模型 ID。
-          </p>
           <div className="model-picker-toolbar">
             <Checkbox
               checked={allPicked}

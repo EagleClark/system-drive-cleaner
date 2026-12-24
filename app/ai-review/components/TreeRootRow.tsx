@@ -85,7 +85,6 @@ export function TreeRootRow({
         >
           打开目录树
         </Button>
-        <span>先展开，再让 AI 逐层研判</span>
       </div>
     </div>
   );

@@ -10,7 +10,6 @@ import {
   FileOutlined,
   FolderOutlined,
   LoadingOutlined,
-  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { App, Button, Checkbox, Modal, Select } from 'antd';
 import {
@@ -40,7 +39,7 @@ import {
 import { CleanResultModal } from '../../components/CleanResultModal';
 import { ModeControl } from '../../components/ModeControl';
 
-const TREE_AI_CHILD_LIMIT = 24;
+const TREE_AI_BATCH_SIZE = 24;
 const TREE_LOAD_LIMIT = 600;
 const DEPTH_OPTIONS = [1, 2, 3].map((value) => ({
   value,
@@ -95,6 +94,11 @@ export function TreeReviewModal({
   const [targetDepth, setTargetDepth] = useState(1);
   const [bulkLoading, setBulkLoading] = useState(false);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [analyzeProgress, setAnalyzeProgress] = useState({
+    processed: 0,
+    total: 0,
+    batch: 0,
+  });
   const [mode, setMode] = useState<CleanTransport>('recycle');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -178,6 +182,13 @@ export function TreeReviewModal({
             return next;
           });
 
+          setSelectedIds((previous) => {
+            if (!previous.includes(id)) {
+              return previous;
+            }
+            return Array.from(new Set([...previous, ...childIds]));
+          });
+
           return childIds;
         } catch (error) {
           applyNodes((previous) =>
@@ -214,6 +225,7 @@ export function TreeReviewModal({
     setTargetDepth(1);
     setBulkLoading(false);
     setAnalyzingId(null);
+    setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
     setConfirmOpen(false);
     setProcessing(false);
     setResult(null);
@@ -236,17 +248,34 @@ export function TreeReviewModal({
   const analyzingDetail = analyzingNode
     ? analyzingNode.candidate.kind === 'folder'
       ? analyzingNode.childrenLoaded
-        ? `本层共 ${analyzingNode.childrenIds.length} 项，本次最多发送前 ${Math.min(analyzingNode.childrenIds.length, TREE_AI_CHILD_LIMIT)} 项，等待模型返回…`
+        ? analyzeProgress.total > 0 && analyzeProgress.batch > 0
+          ? `正在研判第 ${analyzeProgress.processed + 1}–${Math.min(
+              analyzeProgress.processed + analyzeProgress.batch,
+              analyzeProgress.total,
+            )} 项（共 ${analyzeProgress.total} 项）`
+          : '正在准备本层项目…'
         : '正在读取直接子项…'
-      : '已发送该文件，等待模型返回…'
+      : '等待模型返回…'
     : '正在准备请求…';
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedNodes = useMemo(
     () =>
       selectedIds
         .map((id) => nodes[id])
-        .filter((node): node is TreeItemState => Boolean(node)),
-    [nodes, selectedIds],
+        .filter((node): node is TreeItemState => {
+          if (!node) {
+            return false;
+          }
+          let ancestor = node.parentId;
+          while (ancestor) {
+            if (selectedSet.has(ancestor)) {
+              return false;
+            }
+            ancestor = nodes[ancestor]?.parentId ?? null;
+          }
+          return true;
+        }),
+    [nodes, selectedIds, selectedSet],
   );
   const selectedBytes = selectedNodes.reduce(
     (sum, node) => sum + node.candidate.sizeBytes,
@@ -294,6 +323,17 @@ export function TreeReviewModal({
     return descendants;
   };
 
+  const getDescendantIdsFromState = (id: string) => {
+    const descendants: string[] = [];
+    const stack = [...(nodes[id]?.childrenIds ?? [])];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      descendants.push(current);
+      stack.push(...(nodes[current]?.childrenIds ?? []));
+    }
+    return descendants;
+  };
+
   const getAncestorIds = (id: string) => {
     const ancestors: string[] = [];
     let parent = nodesRef.current[id]?.parentId ?? null;
@@ -302,6 +342,17 @@ export function TreeReviewModal({
       parent = nodesRef.current[parent]?.parentId ?? null;
     }
     return ancestors;
+  };
+
+  const expandSelection = (ids: string[]) => {
+    const next = new Set<string>();
+    for (const id of ids) {
+      next.add(id);
+      for (const descendant of getDescendantIds(id)) {
+        next.add(descendant);
+      }
+    }
+    return Array.from(next);
   };
 
   const removeLocalSubtrees = (ids: string[]) => {
@@ -342,18 +393,33 @@ export function TreeReviewModal({
   const toggleSelected = (id: string, checked: boolean) => {
     setSelectedIds((previous) => {
       const next = new Set(previous);
-      if (!checked) {
+      const descendants = getDescendantIds(id);
+      if (checked) {
+        next.add(id);
+        for (const descendant of descendants) {
+          next.add(descendant);
+        }
+      } else {
         next.delete(id);
-        return Array.from(next);
+        for (const descendant of descendants) {
+          next.delete(descendant);
+        }
       }
 
-      for (const descendant of getDescendantIds(id)) {
-        next.delete(descendant);
+      for (const ancestorId of getAncestorIds(id)) {
+        const ancestor = nodesRef.current[ancestorId];
+        if (!ancestor) {
+          continue;
+        }
+        const allChildrenSelected =
+          ancestor.childrenIds.length > 0 &&
+          ancestor.childrenIds.every((childId) => next.has(childId));
+        if (allChildrenSelected) {
+          next.add(ancestorId);
+        } else {
+          next.delete(ancestorId);
+        }
       }
-      for (const ancestor of getAncestorIds(id)) {
-        next.delete(ancestor);
-      }
-      next.add(id);
       return Array.from(next);
     });
   };
@@ -430,42 +496,66 @@ export function TreeReviewModal({
     }
 
     setAnalyzingId(id);
+    setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
     try {
-      let targetIds: string[];
-      let total = 1;
+      let completed = 0;
 
       if (node.candidate.kind === 'folder') {
         const childIds = await ensureChildren(id);
-        total = childIds.length;
-        targetIds = childIds.slice(0, TREE_AI_CHILD_LIMIT);
-      } else {
-        targetIds = [id];
-      }
-
-      if (targetIds.length === 0) {
-        message.info('这个目录没有可研判的子项。');
-        return;
-      }
-
-      const verdicts = await apiLlmAnalyze(config, targetIds);
-      applyNodes((previous) => {
-        const next = { ...previous };
-        for (const verdict of verdicts) {
-          if (next[verdict.id]) {
-            next[verdict.id] = { ...next[verdict.id], verdict };
-          }
+        if (childIds.length === 0) {
+          message.info('这个目录没有可研判的子项。');
+          return;
         }
-        return next;
-      });
-      message.success(
-        total > targetIds.length
-          ? `模型已完成 ${verdicts.length} 项研判（本层共 ${total} 项，仅发送前 ${targetIds.length} 大项）`
-          : `模型已完成 ${verdicts.length} 项研判`,
-      );
+
+        setAnalyzeProgress({
+          processed: 0,
+          total: childIds.length,
+          batch: 0,
+        });
+        for (
+          let index = 0;
+          index < childIds.length;
+          index += TREE_AI_BATCH_SIZE
+        ) {
+          const batch = childIds.slice(index, index + TREE_AI_BATCH_SIZE);
+          setAnalyzeProgress({
+            processed: index,
+            total: childIds.length,
+            batch: batch.length,
+          });
+          const verdicts = await apiLlmAnalyze(config, batch);
+          applyNodes((previous) => {
+            const next = { ...previous };
+            for (const verdict of verdicts) {
+              if (next[verdict.id]) {
+                next[verdict.id] = { ...next[verdict.id], verdict };
+              }
+            }
+            return next;
+          });
+          completed += verdicts.length;
+        }
+      } else {
+        setAnalyzeProgress({ processed: 0, total: 1, batch: 1 });
+        const verdicts = await apiLlmAnalyze(config, [id]);
+        applyNodes((previous) => {
+          const next = { ...previous };
+          for (const verdict of verdicts) {
+            if (next[verdict.id]) {
+              next[verdict.id] = { ...next[verdict.id], verdict };
+            }
+          }
+          return next;
+        });
+        completed += verdicts.length;
+      }
+
+      message.success(`模型已完成 ${completed} 项研判`);
     } catch (error) {
       message.error(getErrorMessage(error));
     } finally {
       setAnalyzingId(null);
+      setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
     }
   };
 
@@ -522,6 +612,11 @@ export function TreeReviewModal({
     const isFolder = node.candidate.kind === 'folder';
     const verdict = node.verdict;
     const checked = selectedSet.has(id);
+    const indeterminate =
+      !checked &&
+      getDescendantIdsFromState(id).some((descendant) =>
+        selectedSet.has(descendant),
+      );
 
     return (
       <div className="tree-item" key={id}>
@@ -552,6 +647,7 @@ export function TreeReviewModal({
             </button>
             <Checkbox
               checked={checked}
+              indeterminate={indeterminate}
               disabled={processing}
               onChange={(event) => toggleSelected(id, event.target.checked)}
               aria-label={`选择 ${node.candidate.name}`}
@@ -597,7 +693,7 @@ export function TreeReviewModal({
               disabled={!active || busy}
               title={
                 isFolder
-                  ? '只研判当前节点的直接子项（最多前 24 大项）'
+                  ? '研判当前节点的全部直接子项'
                   : '只研判这个文件的元数据'
               }
               onClick={() => {
@@ -655,7 +751,6 @@ export function TreeReviewModal({
         <div className="tree-review" data-testid="tree-review">
           <div className="tree-review-head">
             <div className="tree-review-copy">
-              <div className="panel-kicker">DIRECTORY TREE</div>
               <h2>{root.name}</h2>
               <code>{root.path}</code>
               <div className="tree-review-meta">
@@ -704,14 +799,6 @@ export function TreeReviewModal({
             </div>
           ) : null}
 
-          <div className="tree-review-note">
-            <SafetyCertificateOutlined />
-            <span>
-              AI 只研判你点击的节点：目录节点发送它的直接子项（最多前 {TREE_AI_CHILD_LIMIT}{' '}
-              大项），文件节点发送文件本身。不会一次性分析整棵树；下钻到哪一层由你决定。
-            </span>
-          </div>
-
           <div className="tree-scroll">
             {nodes[root.id] ? (
               <div className="tree-list">{renderNode(root.id)}</div>
@@ -725,7 +812,7 @@ export function TreeReviewModal({
           <div className="tree-selection-bar">
             <div className="tree-selection-info">
               <strong>{formatBytes(selectedBytes)}</strong>
-              <span>已选 {selectedIds.length} 项</span>
+              <span>已选 {selectedNodes.length} 项</span>
             </div>
             <ModeControl value={mode} onChange={setMode} size="small" disabled={busy} />
             <div className="tree-selection-actions">
@@ -734,7 +821,9 @@ export function TreeReviewModal({
                   size="small"
                   type="dashed"
                   disabled={busy}
-                  onClick={() => setSelectedIds(deleteRecommendationIds)}
+                  onClick={() =>
+                    setSelectedIds(expandSelection(deleteRecommendationIds))
+                  }
                   data-testid="tree-bulk-select"
                 >
                   勾选 AI 建议清理（{deleteRecommendationIds.length}）
@@ -742,7 +831,7 @@ export function TreeReviewModal({
               ) : null}
               <Button
                 size="small"
-                disabled={selectedIds.length === 0 || busy}
+                disabled={selectedNodes.length === 0 || busy}
                 onClick={() => setSelectedIds([])}
               >
                 清空选择
@@ -751,7 +840,7 @@ export function TreeReviewModal({
                 size="small"
                 type="primary"
                 icon={<DeleteOutlined />}
-                disabled={selectedIds.length === 0 || busy}
+                disabled={selectedNodes.length === 0 || busy}
                 onClick={() => setConfirmOpen(true)}
                 data-testid="tree-clean-selected"
               >
@@ -773,7 +862,6 @@ export function TreeReviewModal({
       <CleanConfirmModal
         open={confirmOpen}
         title="确认清理这些目录树项目？"
-        intro="以下项目由你在目录树中手动勾选。AI 建议只是辅助；清理后对应节点会从目录树中移除。"
         items={confirmItems}
         mode={mode}
         onModeChange={setMode}

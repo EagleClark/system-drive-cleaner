@@ -16,13 +16,7 @@ import { formatBytes, formatCount, formatDateTime } from '../lib/format';
 import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from '../lib/labels';
 import { useCleanup } from '../lib/store/cleanup';
 
-const PAGE_TITLE = (
-  <>
-    每一次清理，
-    <br />
-    都有迹可循。
-  </>
-);
+const PAGE_TITLE = '清理记录';
 
 export default function HistoryPage() {
   const { modal, message } = App.useApp();
@@ -34,9 +28,7 @@ export default function HistoryPage() {
     return (
       <div className="app-page">
         <PageIntro
-          eyebrow="ACTIVITY LOG"
           title={PAGE_TITLE}
-          description="所有清理都只记录在本机：时间、方式、体积与项目名称。记录最多保留 100 条。"
         />
         <LoadingPanel />
       </div>
@@ -66,9 +58,7 @@ export default function HistoryPage() {
   return (
     <div className="app-page history-page">
       <PageIntro
-        eyebrow="ACTIVITY LOG"
         title={PAGE_TITLE}
-        description="所有清理都只记录在本机：时间、方式、体积与项目名称。记录最多保留 100 条。"
         actions={
           <Button
             danger
@@ -125,7 +115,6 @@ export default function HistoryPage() {
         <EmptyState
           icon={<HistoryOutlined />}
           title="还没有清理记录"
-          description="完成一次清理后，这里会留下本机历史，方便你回看当时清理了什么、释放了多少空间。"
           action={
             <AppLink href="/cleanup" className="action-link action-link-primary">
               查看清理建议
@@ -186,13 +175,6 @@ export default function HistoryPage() {
         </div>
       )}
 
-      <div className="history-footnote">
-        <HistoryOutlined />
-        <span>
-          记录保存在本机 <code>%LOCALAPPDATA%\DriveTidy\history.json</code>
-          ，不会上传。浏览器演示模式下仅保存在当前页面的内存中。
-        </span>
-      </div>
     </div>
   );
 }

@@ -71,7 +71,6 @@ function ScanItemResult({ item }: { item: ScanChecklistItem }) {
 export function ScanProgressPanel() {
   const scanning = useCleanup((state) => state.scanning);
   const scanStatus = useCleanup((state) => state.scanStatus);
-  const scanMode = useCleanup((state) => state.scanMode);
   const scanChecklist = useCleanup((state) => state.scanChecklist);
   const scanLabel = useCleanup((state) => state.scanLabel);
   const scanCurrent = useCleanup((state) => state.scanCurrent);
@@ -96,13 +95,6 @@ export function ScanProgressPanel() {
     runningTitles.length > 0
       ? runningTitles.slice(0, 3).join('、')
       : scanLabel || '正在准备扫描…';
-  const scanModeDescription =
-    scanMode === 'candidates'
-      ? '本次只查找 AI 候选，不重新扫描清理建议。'
-      : scanMode === 'rules'
-        ? '扫描清理建议。AI 研判未开启，本次不查找 AI 候选。'
-        : '完整扫描清理建议，并同时查找 AI 候选。';
-
   return (
     <>
       <section
@@ -111,22 +103,13 @@ export function ScanProgressPanel() {
       >
         <div className="scan-job-top">
           <div>
-            <div className="panel-kicker">
-              {isDesktop ? 'BACKGROUND SCAN · RUST' : 'BACKGROUND SCAN · DEMO'}
-            </div>
             <h2>扫描进度</h2>
-            <p className="scan-job-description">{scanModeDescription}</p>
             <div
               className={`scan-source-line${isDesktop ? ' is-live' : ' is-demo'}`}
               data-testid="scan-source"
             >
               <span className="scan-source-badge">
                 {isDesktop ? '真实扫描' : '演示数据'}
-              </span>
-              <span>
-                {isDesktop
-                  ? '内置 25 条清理规则名称固定；每次扫描的大小、文件数、耗时与完成状态都由 Rust 实时读取当前 C 盘得出。'
-                  : '浏览器演示模式使用示例数据，不会读取本机 C 盘；完整功能请在桌面端运行。'}
               </span>
             </div>
           </div>
@@ -177,10 +160,6 @@ export function ScanProgressPanel() {
           </div>
         ) : null}
 
-        <div className="scan-flow-note" role="status" data-testid="scan-flow-note">
-          <span>扫描完成后会自动切换到清理建议。</span>
-        </div>
-
         <div className="scan-job-actions">
           {running ? (
             <Button
@@ -194,9 +173,6 @@ export function ScanProgressPanel() {
             </Button>
           ) : null}
         </div>
-        <p className="scan-job-note">
-          扫描在 Rust 后台任务中执行；切换页面、重新进入本页都不会中断。完成后会自动显示清理建议。
-        </p>
       </section>
 
       <section
@@ -205,7 +181,6 @@ export function ScanProgressPanel() {
       >
         <div className="scan-checklist-head">
           <div>
-            <div className="panel-kicker">CHECKLIST</div>
             <h2>逐项扫描清单</h2>
           </div>
           <span className="scan-checklist-count">

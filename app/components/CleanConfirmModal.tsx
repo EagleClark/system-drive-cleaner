@@ -25,7 +25,6 @@ export interface ConfirmCleanItem {
 export function CleanConfirmModal({
   open,
   title,
-  intro,
   items,
   mode,
   onModeChange,
@@ -36,7 +35,6 @@ export function CleanConfirmModal({
 }: {
   open: boolean;
   title: string;
-  intro?: string;
   items: ConfirmCleanItem[];
   mode: CleanTransport;
   onModeChange: (mode: CleanTransport) => void;
@@ -60,7 +58,6 @@ export function CleanConfirmModal({
       {open ? (
         <ConfirmBody
           key={`${mode}:${items.map((item) => item.id).join(',')}`}
-          intro={intro}
           items={items}
           mode={mode}
           onModeChange={onModeChange}
@@ -75,7 +72,6 @@ export function CleanConfirmModal({
 }
 
 function ConfirmBody({
-  intro,
   items,
   mode,
   onModeChange,
@@ -84,7 +80,6 @@ function ConfirmBody({
   onCancel,
   onConfirm,
 }: {
-  intro?: string;
   items: ConfirmCleanItem[];
   mode: CleanTransport;
   onModeChange: (mode: CleanTransport) => void;
@@ -101,8 +96,6 @@ function ConfirmBody({
 
   return (
     <div className="confirm-modal">
-        {intro ? <p className="confirm-intro">{intro}</p> : null}
-
         <div className="confirm-totals">
           <div>
             <span className="confirm-totals-label">
@@ -133,7 +126,6 @@ function ConfirmBody({
         <div className="confirm-mode-row">
           <div>
             <div className="confirm-mode-label">清理方式</div>
-            <div className="confirm-mode-hint">请选择是否保留回收站中的恢复机会。</div>
           </div>
           <ModeControl value={mode} onChange={onModeChange} disabled={processing} />
         </div>

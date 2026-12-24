@@ -15,7 +15,9 @@ test.describe('导航、主题与布局', () => {
     await page.goto('/');
     await waitForScan(page);
 
-    await expect(page.getByRole('heading', { name: /把空间还给系统/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: '空间概览', level: 1 }),
+    ).toBeVisible();
     await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('9.28 GB');
     await expect(page.getByTestId('demo-banner')).toBeVisible();
 
@@ -43,11 +45,15 @@ test.describe('导航、主题与布局', () => {
 
     await page.getByTestId('nav-/cleanup').click();
     await expect(page).toHaveURL(/\/cleanup$/);
-    await expect(page.getByRole('heading', { name: /清理建议/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /清理建议/, level: 1 }),
+    ).toBeVisible();
 
     await page.getByTestId('nav-/ai-review').click();
     await expect(page).toHaveURL(/\/ai-review$/);
-    await expect(page.getByRole('heading', { name: /拿不准的/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'AI 研判', level: 1 }),
+    ).toBeVisible();
 
     await page.getByTestId('nav-/history').click();
     await expect(page).toHaveURL(/\/history$/);
@@ -59,7 +65,10 @@ test.describe('导航、主题与布局', () => {
 
     await page.getByTestId('about-button').click();
     await expect(page).toHaveURL(/\/about$/);
-    await expect(page.getByRole('heading', { name: /开源/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: '关于与隐私', level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByTestId('open-author-blog')).toBeVisible();
     await expect(page.getByTestId('llm-endpoint')).toHaveCount(0);
   });
 
@@ -237,6 +246,30 @@ test.describe('扫描任务', () => {
 });
 
 test.describe('AI 研判', () => {
+  test('设置页读取已保存的模型配置', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'drivetidy-llm',
+        JSON.stringify({
+          config: {
+            protocol: 'openai',
+            endpoint: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            apiKey: 'sk-stored',
+            proxy: '',
+          },
+          modelOptions: ['deepseek-chat'],
+          enabled: true,
+        }),
+      );
+    });
+    await page.goto('/settings');
+    await waitForScan(page);
+    await expect(page.locator('#llm-api-key')).toHaveValue('sk-stored');
+    await expect(page.getByTestId('llm-test-button')).toBeEnabled();
+    await expect(page.getByTestId('llm-save-settings')).toBeDisabled();
+  });
+
   test('可以切换五种接口协议并移除常用接口预设', async ({ page }) => {
     await page.goto('/settings');
     await waitForScan(page);
@@ -402,6 +435,7 @@ test.describe('AI 研判', () => {
     await expect(page.getByTestId('llm-test-button')).toBeEnabled();
     await page.getByTestId('llm-test-button').click();
     await expect(page.getByText(/连接成功/)).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('llm-save-settings').click();
 
     await page.getByTestId('nav-/ai-review').click();
     await expect(page.getByTestId('ai-scan-candidates')).toBeVisible();

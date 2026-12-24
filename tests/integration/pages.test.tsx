@@ -33,7 +33,7 @@ describe('空间概览', () => {
   it('显示 C 盘容量、可释放空间与演示警告', () => {
     renderWithAntd(<DashboardPage />);
 
-    expect(screen.getByText('C: 盘空间仪表')).toBeInTheDocument();
+    expect(screen.getByText('C: 盘空间')).toBeInTheDocument();
     expect(screen.getByTestId('safe-cleanable-bytes')).toHaveTextContent('9.28 GB');
     expect(screen.getByText('本次扫描')).toBeInTheDocument();
     expect(screen.getByText(/还有 3 项/)).toBeInTheDocument();
@@ -99,7 +99,7 @@ describe('AI 研判', () => {
     renderWithAntd(<AiReviewPage />);
 
     expect(screen.queryByTestId('ai-analyze-button')).not.toBeInTheDocument();
-    expect(screen.getByText(/再填一个 API Key/)).toBeInTheDocument();
+    expect(screen.getByTestId('model-chip')).toHaveTextContent('还差 API Key');
     expect(screen.getByText('先配置模型，再开启 AI 研判')).toBeInTheDocument();
     expect(useCleanup.getState().candidatesLoaded).toBe(false);
 
@@ -215,9 +215,9 @@ describe('清理记录与设置', () => {
     expect(screen.getByTestId('clear-history')).toBeEnabled();
   });
 
-  it('设置页输入会立即写入本机存储', async () => {
+  it('模型设置未保存时不写入，保存后才生效', async () => {
     const user = userEvent.setup();
-    renderWithAntd(<SettingsPage />);
+    const first = renderWithAntd(<SettingsPage />);
 
     expect(screen.getByTestId('llm-endpoint')).toHaveValue('https://api.deepseek.com/v1');
     expect(screen.getByTestId('llm-protocol')).toBeInTheDocument();
@@ -226,11 +226,23 @@ describe('清理记录与设置', () => {
     expect(screen.getByTestId('llm-enabled')).toBeDisabled();
 
     await user.type(screen.getByTestId('llm-api-key'), 'sk-local-test');
+    expect(
+      JSON.parse(window.localStorage.getItem('drivetidy-llm') ?? '{}').config
+        ?.apiKey,
+    ).not.toBe('sk-local-test');
 
     await waitFor(() => {
       expect(screen.getByTestId('llm-test-button')).toBeEnabled();
       expect(screen.getByTestId('llm-enabled')).not.toBeDisabled();
     });
+
+    first.unmount();
+    renderWithAntd(<SettingsPage />);
+    expect(screen.getByTestId('llm-api-key')).toHaveValue('');
+    expect(screen.getByTestId('llm-save-settings')).toBeDisabled();
+
+    await user.type(screen.getByTestId('llm-api-key'), 'sk-local-test');
+    await user.click(screen.getByTestId('llm-save-settings'));
 
     const stored = JSON.parse(window.localStorage.getItem('drivetidy-llm') ?? '{}');
     expect(stored.config.apiKey).toBe('sk-local-test');
@@ -249,6 +261,7 @@ describe('清理记录与设置', () => {
     });
     await user.click(screen.getByText('deepseek-reasoner'));
     await user.click(screen.getByTestId('llm-save-models'));
+    await user.click(screen.getByTestId('llm-save-settings'));
 
     await waitFor(() => {
       expect(useLlm.getState().modelOptions).toEqual([
@@ -269,6 +282,7 @@ describe('清理记录与设置', () => {
     expect(screen.getByText('隐私与数据')).toBeInTheDocument();
     expect(screen.getByText('许可证与使用边界')).toBeInTheDocument();
     expect(screen.getByTestId('open-repository')).toBeInTheDocument();
+    expect(screen.getByTestId('open-author-blog')).toBeInTheDocument();
     expect(screen.queryByTestId('llm-endpoint')).not.toBeInTheDocument();
   });
 });
@@ -307,8 +321,8 @@ describe('扫描与清理建议', () => {
     renderWithAntd(<CleanupPage />);
 
     expect(screen.getByTestId('scan-item-ai-candidates')).toBeInTheDocument();
-    expect(screen.getByTestId('scan-progress-panel')).toHaveTextContent(
-      '同时查找 AI 候选',
+    expect(screen.getByTestId('scan-item-ai-candidates')).toHaveTextContent(
+      'AI 候选',
     );
     await running;
   });

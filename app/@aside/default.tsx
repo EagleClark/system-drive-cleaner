@@ -30,7 +30,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
 export default function Aside() {
   const pathname = usePathname();
   const { switchTheme, theme } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.8.0');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.9.0');
 
   return (
     <div className="app-sidebar">
@@ -46,7 +46,6 @@ export default function Aside() {
         </div>
         <div className="app-sidebar-brand-text">
           <div className="app-sidebar-brand-title">DriveTidy</div>
-          <div className="app-sidebar-brand-subtitle">Windows C 盘清理</div>
         </div>
       </div>
 
