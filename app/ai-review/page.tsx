@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
+  ApartmentOutlined,
   ArrowRightOutlined,
   DeleteOutlined,
   EyeInvisibleOutlined,
@@ -23,10 +24,12 @@ import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
 import { ScanStrip } from '../components/ScanStrip';
+import { TreeReviewModal } from './components/TreeReviewModal';
+import { TreeRootRow } from './components/TreeRootRow';
 import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
-import type { CleanResult, CleanTransport } from '../lib/types';
+import type { AiCandidate, CleanResult, CleanTransport } from '../lib/types';
 
 const PAGE_TITLE = (
   <>
@@ -37,7 +40,11 @@ const PAGE_TITLE = (
 );
 
 const PAGE_DESCRIPTION =
-  '长期未变化的缓存、日志、安装包，以及体积较大的未分类目录会被列为候选。AI 只看到元数据，结论不会自动执行。';
+  '缓存、日志、安装包会平铺研判；体积较大的目录先进入目录树，由你决定下钻到哪层，再让 AI 逐节点判断。AI 只看到元数据，结论不会自动执行。';
+
+function isFlatCandidate(candidate: AiCandidate) {
+  return candidate.source !== '大目录' && candidate.source !== '目录树';
+}
 
 export default function AiReviewPage() {
   const { message } = App.useApp();
@@ -72,27 +79,43 @@ export default function AiReviewPage() {
   const [result, setResult] = useState<CleanResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [ignoredOpen, setIgnoredOpen] = useState(false);
+  const [treeRoot, setTreeRoot] = useState<AiCandidate | null>(null);
 
   const configured = isLlmConfigured(config);
   const llmReady = isLlmReady(config);
   const active = isLlmActive(config, llmEnabled);
   const canAnalyze = active;
 
+  const flatCandidates = useMemo(() => candidates.filter(isFlatCandidate), [candidates]);
+  const largeDirectories = useMemo(
+    () => candidates.filter((candidate) => candidate.source === '大目录'),
+    [candidates],
+  );
+  const largeDirectoryBytes = useMemo(
+    () => largeDirectories.reduce((sum, candidate) => sum + candidate.sizeBytes, 0),
+    [largeDirectories],
+  );
   const analyzedCount = useMemo(
-    () => candidates.filter((candidate) => verdicts[candidate.id]).length,
-    [candidates, verdicts],
+    () => flatCandidates.filter((candidate) => verdicts[candidate.id]).length,
+    [flatCandidates, verdicts],
   );
   const deleteRecommended = useMemo(
-    () => candidates.filter((candidate) => verdicts[candidate.id]?.verdict === 'delete'),
-    [candidates, verdicts],
+    () =>
+      flatCandidates.filter(
+        (candidate) => verdicts[candidate.id]?.verdict === 'delete',
+      ),
+    [flatCandidates, verdicts],
   );
   const selectedCandidates = useMemo(
-    () => candidates.filter((candidate) => selectedCandidateIds.includes(candidate.id)),
-    [candidates, selectedCandidateIds],
+    () =>
+      flatCandidates.filter((candidate) =>
+        selectedCandidateIds.includes(candidate.id),
+      ),
+    [flatCandidates, selectedCandidateIds],
   );
   const totalCandidateBytes = useMemo(
-    () => candidates.reduce((sum, candidate) => sum + candidate.sizeBytes, 0),
-    [candidates],
+    () => flatCandidates.reduce((sum, candidate) => sum + candidate.sizeBytes, 0),
+    [flatCandidates],
   );
 
   if (!ready || (active && scanning && candidates.length === 0)) {
@@ -135,11 +158,11 @@ export default function AiReviewPage() {
       setConfirmOpen(false);
       setResult(cleaned);
       setResultOpen(true);
-      const remaining = candidates.length - selectedCandidates.length;
+      const remaining = flatCandidates.length - selectedCandidates.length;
       message.success(
         remaining > 0
-          ? `已处理 ${formatCount(selectedCandidates.length)} 项，候选项还剩 ${formatCount(remaining)} 项。`
-          : '候选项目已全部处理。',
+          ? `已处理 ${formatCount(selectedCandidates.length)} 项，缓存/文件候选还剩 ${formatCount(remaining)} 项。`
+          : '当前缓存/文件候选已全部处理。',
       );
     } catch (error) {
       message.error(getErrorMessage(error));
@@ -154,6 +177,10 @@ export default function AiReviewPage() {
     message.info(
       `已把 ${candidate?.name ?? '这个项目'} 加入不处理清单，可在页面右上角管理。`,
     );
+  };
+
+  const handleOpenTree = (candidate: AiCandidate) => {
+    setTreeRoot(candidate);
   };
 
   return (
@@ -225,7 +252,7 @@ export default function AiReviewPage() {
       <div className="ai-privacy-note reveal">
         <LockOutlined />
         <span>
-          候选列表来自本地的大小、名称、年龄规则预筛，不调用模型。标注为“大目录”的候选只是待判断的较大目录，并不一定是垃圾。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
+          缓存/旧文件候选来自本地的大小、名称、年龄规则预筛；大目录会进入目录树，由你决定展开到哪一层，AI 每次只研判你点击节点的直接子项。只有点击分析时才会发送文件名、大小、修改时间、文件数量、来源与路径；路径中的用户名会被替换为{' '}
           <code>%USERPROFILE%</code>。大目录只在当前用户目录与 AppData 内查找，不会扫描系统目录或
           Program Files。不会读取或上传文件内容。
         </span>
@@ -266,140 +293,194 @@ export default function AiReviewPage() {
         />
       ) : (
         <>
-      <section className="ai-summary panel reveal">
-        <div className="ai-summary-top">
-          <div className="ai-summary-copy">
-            <div className="panel-kicker">CANDIDATES</div>
-            <h2>先让模型替你排一遍优先级</h2>
-            <p>
-              这些项目由本地大小、名称、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
-              但不会替你勾选或删除任何内容。
-            </p>
-            <p className="ai-summary-note">
-              “大目录”只是未能明确归类的较大目录，可能包含应用数据、个人文件或开发工具；清理前请逐项确认。
-            </p>
-          </div>
-          <Button
-            type="primary"
-            size="large"
-            icon={<ThunderboltOutlined />}
-            loading={analyzing}
-            disabled={!canAnalyze || busy || candidates.length === 0}
-            onClick={() => {
-              void handleAnalyze();
-            }}
-            data-testid="ai-analyze-button"
-          >
-            {analyzedCount > 0
-              ? `重新分析全部 ${candidates.length} 项`
-              : `让 AI 分析全部 ${candidates.length} 项`}
-          </Button>
-        </div>
-
-        <div className="ai-metrics">
-          <div className="ai-metric">
-            <span>候选项</span>
-            <strong>{formatCount(candidates.length)}</strong>
-            <small>{formatBytes(totalCandidateBytes)}</small>
-          </div>
-          <div className="ai-metric">
-            <span>已完成研判</span>
-            <strong>{formatCount(analyzedCount)}</strong>
-            <small>{candidates.length > 0 ? `${Math.round((analyzedCount / candidates.length) * 100)}%` : '—'}</small>
-          </div>
-          <div className="ai-metric">
-            <span>AI 建议清理</span>
-            <strong>{formatCount(deleteRecommended.length)}</strong>
-            <small>
-              {deleteRecommended.length > 0
-                ? formatBytes(deleteRecommended.reduce((sum, item) => sum + item.sizeBytes, 0))
-                : '尚无建议'}
-            </small>
-          </div>
-        </div>
-      </section>
-
-      {candidates.length === 0 ? (
-        <EmptyState
-          icon={<FileSearchOutlined />}
-          title="没有需要 AI 研判的候选项"
-          description="当前没有可见候选。如果之前把项目标记为“不处理”，可以在右上角的“不处理清单”中恢复；也可以再扫描一次。"
-          action={
-            <Button
-              loading={scanning}
-              onClick={() => {
-                void useCleanup.getState().scanAll();
-              }}
+          {largeDirectories.length > 0 ? (
+            <section
+              className="ai-tree-section reveal"
+              data-testid="ai-tree-section"
             >
-              重新扫描
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          <div className="candidate-list-head reveal">
-            <div>
-              <h2>候选项</h2>
-              <span>按体积从大到小排列；AI 建议不会自动勾选任何项目</span>
-            </div>
-            {deleteRecommended.length > 0 ? (
-              <Button
-                type="dashed"
-                icon={<SafetyCertificateOutlined />}
-                disabled={busy}
-                onClick={() => setCandidateSelection(deleteRecommended.map((item) => item.id))}
-                data-testid="ai-bulk-select"
-              >
-                勾选 AI 建议清理项（{deleteRecommended.length}）
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="candidate-list">
-            {candidates.map((candidate) => (
-              <CandidateRow
-                key={candidate.id}
-                candidate={candidate}
-                verdict={verdicts[candidate.id]}
-                checked={selectedCandidateIds.includes(candidate.id)}
-                disabled={busy}
-                onToggle={toggleCandidate}
-                onIgnore={handleIgnore}
-              />
-            ))}
-          </div>
-
-          <div className="selection-dock" data-testid="ai-selection-dock">
-            <div className="selection-dock-info">
-              <div className="selection-dock-figure">
-                <strong>{formatBytes(selectedBytes)}</strong>
-                <span>已选 {formatCount(selectedCandidates.length)} 项</span>
+              <div className="ai-tree-head">
+                <div>
+                  <div className="panel-kicker">DIRECTORY TREE</div>
+                  <h2>
+                    <ApartmentOutlined /> 大目录：先下钻，再逐层研判
+                  </h2>
+                  <p>
+                    大目录不会整块交给模型。打开目录树后由你决定展开到哪一层；AI
+                    每次只研判你点击节点的直接子项，避免一次分析整棵树。
+                  </p>
+                </div>
+                <div className="ai-tree-stats">
+                  <strong>{formatCount(largeDirectories.length)}</strong>
+                  <span>个目录 · {formatBytes(largeDirectoryBytes)}</span>
+                </div>
               </div>
-              <div className="selection-dock-mode">
-                <ModeControl value={mode} onChange={setMode} size="small" disabled={busy} />
+              <div className="tree-root-list">
+                {largeDirectories.map((candidate) => (
+                  <TreeRootRow
+                    key={candidate.id}
+                    candidate={candidate}
+                    disabled={busy}
+                    onOpenTree={handleOpenTree}
+                    onIgnore={handleIgnore}
+                  />
+                ))}
               </div>
-            </div>
-            <div className="selection-dock-actions">
-              <Button
-                type="text"
-                onClick={clearCandidateSelection}
-                disabled={selectedCandidateIds.length === 0 || cleaning}
-              >
-                清空选择
-              </Button>
-              <Button
-                type="primary"
-                icon={<DeleteOutlined />}
-                disabled={selectedCandidateIds.length === 0 || busy}
-                onClick={() => setConfirmOpen(true)}
-                data-testid="ai-open-confirm"
-              >
-                清理所选
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
+            </section>
+          ) : null}
+
+          {flatCandidates.length > 0 ? (
+            <>
+              <section className="ai-summary panel reveal">
+                <div className="ai-summary-top">
+                  <div className="ai-summary-copy">
+                    <div className="panel-kicker">CACHE &amp; FILES</div>
+                    <h2>缓存与旧文件：先让模型排一遍优先级</h2>
+                    <p>
+                      这些项目由本地大小、名称、年龄规则预筛；点击分析后，模型会给出“清理 / 保留 / 待确认”建议，
+                      但不会替你勾选或删除任何内容。
+                    </p>
+                  </div>
+                  <Button
+                    type="primary"
+                    size="large"
+                    icon={<ThunderboltOutlined />}
+                    loading={analyzing}
+                    disabled={!canAnalyze || busy || flatCandidates.length === 0}
+                    onClick={() => {
+                      void handleAnalyze();
+                    }}
+                    data-testid="ai-analyze-button"
+                  >
+                    {analyzedCount > 0
+                      ? `重新分析全部 ${flatCandidates.length} 项`
+                      : `让 AI 分析全部 ${flatCandidates.length} 项`}
+                  </Button>
+                </div>
+
+                <div className="ai-metrics">
+                  <div className="ai-metric">
+                    <span>缓存 / 文件</span>
+                    <strong>{formatCount(flatCandidates.length)}</strong>
+                    <small>{formatBytes(totalCandidateBytes)}</small>
+                  </div>
+                  <div className="ai-metric">
+                    <span>已完成研判</span>
+                    <strong>{formatCount(analyzedCount)}</strong>
+                    <small>
+                      {flatCandidates.length > 0
+                        ? `${Math.round((analyzedCount / flatCandidates.length) * 100)}%`
+                        : '—'}
+                    </small>
+                  </div>
+                  <div className="ai-metric">
+                    <span>AI 建议清理</span>
+                    <strong>{formatCount(deleteRecommended.length)}</strong>
+                    <small>
+                      {deleteRecommended.length > 0
+                        ? formatBytes(
+                            deleteRecommended.reduce(
+                              (sum, item) => sum + item.sizeBytes,
+                              0,
+                            ),
+                          )
+                        : '尚无建议'}
+                    </small>
+                  </div>
+                </div>
+              </section>
+
+              <div className="candidate-list-head reveal">
+                <div>
+                  <h2>缓存与旧文件</h2>
+                  <span>按体积从大到小排列；AI 建议不会自动勾选任何项目</span>
+                </div>
+                {deleteRecommended.length > 0 ? (
+                  <Button
+                    type="dashed"
+                    icon={<SafetyCertificateOutlined />}
+                    disabled={busy}
+                    onClick={() =>
+                      setCandidateSelection(
+                        deleteRecommended.map((item) => item.id),
+                      )
+                    }
+                    data-testid="ai-bulk-select"
+                  >
+                    勾选 AI 建议清理项（{deleteRecommended.length}）
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="candidate-list">
+                {flatCandidates.map((candidate) => (
+                  <CandidateRow
+                    key={candidate.id}
+                    candidate={candidate}
+                    verdict={verdicts[candidate.id]}
+                    checked={selectedCandidateIds.includes(candidate.id)}
+                    disabled={busy}
+                    onToggle={toggleCandidate}
+                    onIgnore={handleIgnore}
+                  />
+                ))}
+              </div>
+
+              <div className="selection-dock" data-testid="ai-selection-dock">
+                <div className="selection-dock-info">
+                  <div className="selection-dock-figure">
+                    <strong>{formatBytes(selectedBytes)}</strong>
+                    <span>
+                      已选 {formatCount(selectedCandidates.length)} 项
+                    </span>
+                  </div>
+                  <div className="selection-dock-mode">
+                    <ModeControl
+                      value={mode}
+                      onChange={setMode}
+                      size="small"
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+                <div className="selection-dock-actions">
+                  <Button
+                    type="text"
+                    onClick={clearCandidateSelection}
+                    disabled={selectedCandidateIds.length === 0 || cleaning}
+                  >
+                    清空选择
+                  </Button>
+                  <Button
+                    type="primary"
+                    icon={<DeleteOutlined />}
+                    disabled={selectedCandidateIds.length === 0 || busy}
+                    onClick={() => setConfirmOpen(true)}
+                    data-testid="ai-open-confirm"
+                  >
+                    清理所选
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {largeDirectories.length === 0 && flatCandidates.length === 0 ? (
+            <EmptyState
+              icon={<FileSearchOutlined />}
+              title="没有需要 AI 研判的候选项"
+              description="当前没有可见候选。如果之前把项目标记为“不处理”，可以在右上角的“不处理清单”中恢复；也可以再扫描一次。"
+              action={
+                <Button
+                  loading={scanning}
+                  onClick={() => {
+                    void useCleanup.getState().scanAll();
+                  }}
+                >
+                  重新扫描
+                </Button>
+              }
+            />
+          ) : null}
         </>
       )}
 
@@ -436,14 +517,29 @@ export default function AiReviewPage() {
         candidates={ignoredCandidates}
         onClose={() => setIgnoredOpen(false)}
         onRestore={(candidateId) => {
+          const ignored = ignoredCandidates.find(
+            (candidate) => candidate.id === candidateId,
+          );
           unignoreCandidate(candidateId);
-          message.success('已恢复到候选项列表。');
+          message.success(
+            ignored?.source === '目录树'
+              ? '已恢复；重新打开目录树后可见。'
+              : '已恢复到候选项列表。',
+          );
         }}
         onRestoreAll={() => {
           restoreAllIgnoredCandidates();
-          message.success('已全部恢复到候选项列表。');
+          message.success('已全部恢复；目录树节点会在重新打开目录树时出现。');
         }}
       />
+
+      {treeRoot ? (
+        <TreeReviewModal
+          key={treeRoot.id}
+          root={treeRoot}
+          onClose={() => setTreeRoot(null)}
+        />
+      ) : null}
     </div>
   );
 }

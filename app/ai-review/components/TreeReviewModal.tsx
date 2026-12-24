@@ -1,0 +1,765 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CaretDownOutlined,
+  CaretRightOutlined,
+  DeleteOutlined,
+  ExperimentOutlined,
+  EyeInvisibleOutlined,
+  FileOutlined,
+  FolderOutlined,
+  LoadingOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
+import { App, Button, Checkbox, Modal, Select } from 'antd';
+import {
+  apiCleanCandidates,
+  apiLlmAnalyze,
+  apiTreeChildren,
+} from '../../lib/api/cleaner';
+import {
+  formatAge,
+  formatBytes,
+  formatCount,
+  getErrorMessage,
+} from '../../lib/format';
+import { AI_VERDICT_META } from '../../lib/labels';
+import { isLlmActive, useLlm } from '../../lib/store/llm';
+import { useCleanup } from '../../lib/store/cleanup';
+import type {
+  AiCandidate,
+  AiVerdict,
+  CleanResult,
+  CleanTransport,
+} from '../../lib/types';
+import {
+  CleanConfirmModal,
+  type ConfirmCleanItem,
+} from '../../components/CleanConfirmModal';
+import { CleanResultModal } from '../../components/CleanResultModal';
+import { ModeControl } from '../../components/ModeControl';
+
+const TREE_AI_CHILD_LIMIT = 24;
+const TREE_LOAD_LIMIT = 600;
+const DEPTH_OPTIONS = [1, 2, 3].map((value) => ({
+  value,
+  label: `${value} 层`,
+}));
+
+interface TreeItemState {
+  candidate: AiCandidate;
+  parentId: string | null;
+  depth: number;
+  childrenIds: string[];
+  childrenLoaded: boolean;
+  childrenTruncated: boolean;
+  expanded: boolean;
+  loading: boolean;
+  verdict?: AiVerdict;
+}
+
+function makeTreeItem(
+  candidate: AiCandidate,
+  parentId: string | null,
+  depth: number,
+): TreeItemState {
+  return {
+    candidate,
+    parentId,
+    depth,
+    childrenIds: [],
+    childrenLoaded: false,
+    childrenTruncated: false,
+    expanded: false,
+    loading: false,
+  };
+}
+
+export function TreeReviewModal({
+  root,
+  onClose,
+}: {
+  root: AiCandidate;
+  onClose: () => void;
+}) {
+  const { message } = App.useApp();
+  const config = useLlm((state) => state.config);
+  const enabled = useLlm((state) => state.enabled);
+  const active = isLlmActive(config, enabled);
+  const ignoreCandidateObject = useCleanup((state) => state.ignoreCandidateObject);
+  const removeCandidateIds = useCleanup((state) => state.removeCandidateIds);
+
+  const [nodes, setNodes] = useState<Record<string, TreeItemState>>({});
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [targetDepth, setTargetDepth] = useState(1);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [mode, setMode] = useState<CleanTransport>('recycle');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [result, setResult] = useState<CleanResult | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
+  const [rootCleaned, setRootCleaned] = useState(false);
+
+  const nodesRef = useRef<Record<string, TreeItemState>>({});
+  const loadingPromisesRef = useRef(new Map<string, Promise<string[]>>());
+  const initializedRef = useRef(false);
+
+  const applyNodes = useCallback(
+    (
+      update: (
+        previous: Record<string, TreeItemState>,
+      ) => Record<string, TreeItemState>,
+    ) => {
+      const next = update(nodesRef.current);
+      nodesRef.current = next;
+      setNodes(next);
+    },
+    [],
+  );
+
+  const ensureChildren = useCallback(
+    async (id: string) => {
+      const node = nodesRef.current[id];
+      if (!node) {
+        throw new Error('目录树节点已不存在。');
+      }
+      if (node.childrenLoaded) {
+        return node.childrenIds;
+      }
+
+      const pending = loadingPromisesRef.current.get(id);
+      if (pending) {
+        return pending;
+      }
+
+      const promise = (async () => {
+        applyNodes((previous) =>
+          previous[id]
+            ? { ...previous, [id]: { ...previous[id], loading: true } }
+            : previous,
+        );
+        try {
+          const result = await apiTreeChildren(id);
+          const ignored = new Set(
+            useCleanup
+              .getState()
+              .ignoredCandidates.map((candidate) => candidate.id),
+          );
+          const items = result.items.filter(
+            (candidate) => !ignored.has(candidate.id),
+          );
+          const childIds = items.map((candidate) => candidate.id);
+
+          applyNodes((previous) => {
+            const parent = previous[id];
+            if (!parent) {
+              return previous;
+            }
+            const next = { ...previous };
+            for (const candidate of items) {
+              if (!next[candidate.id]) {
+                next[candidate.id] = makeTreeItem(
+                  candidate,
+                  id,
+                  parent.depth + 1,
+                );
+              }
+            }
+            next[id] = {
+              ...parent,
+              childrenIds: childIds,
+              childrenLoaded: true,
+              childrenTruncated: result.truncated,
+              expanded: true,
+              loading: false,
+            };
+            return next;
+          });
+
+          return childIds;
+        } catch (error) {
+          applyNodes((previous) =>
+            previous[id]
+              ? { ...previous, [id]: { ...previous[id], loading: false } }
+              : previous,
+          );
+          throw error;
+        }
+      })();
+
+      loadingPromisesRef.current.set(id, promise);
+      try {
+        return await promise;
+      } finally {
+        loadingPromisesRef.current.delete(id);
+      }
+    },
+    [applyNodes],
+  );
+
+  useEffect(() => {
+    if (initializedRef.current) {
+      return;
+    }
+    initializedRef.current = true;
+
+    const initial = {
+      [root.id]: makeTreeItem(root, null, 0),
+    };
+    nodesRef.current = initial;
+    setNodes(initial);
+    setSelectedIds([]);
+    setTargetDepth(1);
+    setBulkLoading(false);
+    setAnalyzingId(null);
+    setConfirmOpen(false);
+    setProcessing(false);
+    setResult(null);
+    setResultOpen(false);
+    setRootCleaned(false);
+    loadingPromisesRef.current.clear();
+
+    void ensureChildren(root.id).catch((error) => {
+      message.error(getErrorMessage(error));
+    });
+  }, [ensureChildren, message, root]);
+
+  const busy = bulkLoading || processing || analyzingId !== null;
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedNodes = useMemo(
+    () =>
+      selectedIds
+        .map((id) => nodes[id])
+        .filter((node): node is TreeItemState => Boolean(node)),
+    [nodes, selectedIds],
+  );
+  const selectedBytes = selectedNodes.reduce(
+    (sum, node) => sum + node.candidate.sizeBytes,
+    0,
+  );
+  const confirmItems: ConfirmCleanItem[] = selectedNodes.map((node) => ({
+    id: node.candidate.id,
+    title: node.candidate.name,
+    bytes: node.candidate.sizeBytes,
+    fileCount: node.candidate.fileCount,
+  }));
+
+  const deleteRecommendationIds = useMemo(() => {
+    const recommendations = Object.values(nodes)
+      .filter((node) => node.verdict?.verdict === 'delete')
+      .sort((left, right) => left.depth - right.depth);
+    const selected = new Set<string>();
+
+    for (const node of recommendations) {
+      let ancestor = node.parentId;
+      let covered = false;
+      while (ancestor) {
+        if (selected.has(ancestor)) {
+          covered = true;
+          break;
+        }
+        ancestor = nodes[ancestor]?.parentId ?? null;
+      }
+      if (!covered) {
+        selected.add(node.candidate.id);
+      }
+    }
+
+    return Array.from(selected);
+  }, [nodes]);
+
+  const getDescendantIds = (id: string) => {
+    const descendants: string[] = [];
+    const stack = [...(nodesRef.current[id]?.childrenIds ?? [])];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      descendants.push(current);
+      stack.push(...(nodesRef.current[current]?.childrenIds ?? []));
+    }
+    return descendants;
+  };
+
+  const getAncestorIds = (id: string) => {
+    const ancestors: string[] = [];
+    let parent = nodesRef.current[id]?.parentId ?? null;
+    while (parent) {
+      ancestors.push(parent);
+      parent = nodesRef.current[parent]?.parentId ?? null;
+    }
+    return ancestors;
+  };
+
+  const removeLocalSubtrees = (ids: string[]) => {
+    const snapshot = nodesRef.current;
+    const removed = new Set<string>();
+    const collect = (id: string) => {
+      if (removed.has(id)) {
+        return;
+      }
+      removed.add(id);
+      for (const child of snapshot[id]?.childrenIds ?? []) {
+        collect(child);
+      }
+    };
+    for (const id of ids) {
+      collect(id);
+    }
+
+    applyNodes((previous) => {
+      const next = { ...previous };
+      for (const id of removed) {
+        delete next[id];
+      }
+      for (const [id, node] of Object.entries(next)) {
+        if (node.childrenIds.some((child) => removed.has(child))) {
+          next[id] = {
+            ...node,
+            childrenIds: node.childrenIds.filter((child) => !removed.has(child)),
+          };
+        }
+      }
+      return next;
+    });
+    setSelectedIds((previous) => previous.filter((id) => !removed.has(id)));
+    return removed;
+  };
+
+  const toggleSelected = (id: string, checked: boolean) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (!checked) {
+        next.delete(id);
+        return Array.from(next);
+      }
+
+      for (const descendant of getDescendantIds(id)) {
+        next.delete(descendant);
+      }
+      for (const ancestor of getAncestorIds(id)) {
+        next.delete(ancestor);
+      }
+      next.add(id);
+      return Array.from(next);
+    });
+  };
+
+  const handleToggle = (id: string) => {
+    const node = nodesRef.current[id];
+    if (!node || node.candidate.kind !== 'folder') {
+      return;
+    }
+    if (node.childrenLoaded) {
+      applyNodes((previous) =>
+        previous[id]
+          ? {
+              ...previous,
+              [id]: { ...previous[id], expanded: !previous[id].expanded },
+            }
+          : previous,
+      );
+      return;
+    }
+    void ensureChildren(id).catch((error) => {
+      message.error(getErrorMessage(error));
+    });
+  };
+
+  const loadToDepth = async (depth: number) => {
+    setBulkLoading(true);
+    try {
+      const queue = [root.id];
+      while (queue.length > 0) {
+        if (Object.keys(nodesRef.current).length >= TREE_LOAD_LIMIT) {
+          message.warning('已达到目录树加载上限，剩余节点请手动展开。');
+          break;
+        }
+
+        const id = queue.shift()!;
+        const node = nodesRef.current[id];
+        if (
+          !node ||
+          node.candidate.kind !== 'folder' ||
+          node.depth >= depth
+        ) {
+          continue;
+        }
+
+        const childIds = await ensureChildren(id);
+        for (const childId of childIds) {
+          const child = nodesRef.current[childId];
+          if (
+            child &&
+            child.candidate.kind === 'folder' &&
+            child.depth < depth
+          ) {
+            queue.push(childId);
+          }
+        }
+      }
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const analyzeNode = async (id: string) => {
+    if (!active) {
+      message.warning('请先在设置中配置并启用 AI 研判。');
+      return;
+    }
+
+    const node = nodesRef.current[id];
+    if (!node) {
+      return;
+    }
+
+    setAnalyzingId(id);
+    try {
+      let targetIds: string[];
+      let total = 1;
+
+      if (node.candidate.kind === 'folder') {
+        const childIds = await ensureChildren(id);
+        total = childIds.length;
+        targetIds = childIds.slice(0, TREE_AI_CHILD_LIMIT);
+      } else {
+        targetIds = [id];
+      }
+
+      if (targetIds.length === 0) {
+        message.info('这个目录没有可研判的子项。');
+        return;
+      }
+
+      const verdicts = await apiLlmAnalyze(config, targetIds);
+      applyNodes((previous) => {
+        const next = { ...previous };
+        for (const verdict of verdicts) {
+          if (next[verdict.id]) {
+            next[verdict.id] = { ...next[verdict.id], verdict };
+          }
+        }
+        return next;
+      });
+      message.success(
+        total > targetIds.length
+          ? `模型已完成 ${verdicts.length} 项研判（本层共 ${total} 项，仅发送前 ${targetIds.length} 大项）`
+          : `模型已完成 ${verdicts.length} 项研判`,
+      );
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    } finally {
+      setAnalyzingId(null);
+    }
+  };
+
+  const handleIgnoreNode = (id: string) => {
+    const node = nodesRef.current[id];
+    if (!node) {
+      return;
+    }
+
+    ignoreCandidateObject(node.candidate);
+    if (id === root.id) {
+      onClose();
+      return;
+    }
+    removeLocalSubtrees([id]);
+    message.info(`已把 ${node.candidate.name} 加入不处理清单。`);
+  };
+
+  const handleConfirmClean = async () => {
+    const ids = selectedNodes.map((node) => node.candidate.id);
+    if (ids.length === 0) {
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      const result = await apiCleanCandidates(ids, mode === 'permanent');
+      const cleaned = result.items
+        .filter((item) => item.failedCount === 0)
+        .map((item) => item.id);
+      if (cleaned.length > 0) {
+        const removed = removeLocalSubtrees(cleaned);
+        removeCandidateIds(Array.from(removed));
+        if (removed.has(root.id)) {
+          setRootCleaned(true);
+        }
+      }
+      setConfirmOpen(false);
+      setResult(result);
+      setResultOpen(true);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const renderNode = (id: string) => {
+    const node = nodes[id];
+    if (!node) {
+      return null;
+    }
+
+    const isFolder = node.candidate.kind === 'folder';
+    const verdict = node.verdict;
+    const checked = selectedSet.has(id);
+
+    return (
+      <div className="tree-item" key={id}>
+        <div
+          className="tree-node"
+          data-testid={`tree-node-${id}`}
+          style={{ paddingLeft: 10 + node.depth * 22 }}
+        >
+          <div className="tree-node-leading">
+            <button
+              type="button"
+              className="tree-expand-button"
+              aria-label={node.expanded ? '收起子项' : '展开子项'}
+              disabled={!isFolder || node.loading}
+              onClick={() => handleToggle(id)}
+            >
+              {node.loading ? (
+                <LoadingOutlined spin />
+              ) : isFolder ? (
+                node.expanded ? (
+                  <CaretDownOutlined />
+                ) : (
+                  <CaretRightOutlined />
+                )
+              ) : (
+                <span className="tree-expand-spacer" />
+              )}
+            </button>
+            <Checkbox
+              checked={checked}
+              disabled={processing}
+              onChange={(event) => toggleSelected(id, event.target.checked)}
+              aria-label={`选择 ${node.candidate.name}`}
+              data-testid={`tree-select-${id}`}
+            />
+          </div>
+
+          <div className="tree-node-main">
+            <div className="tree-node-title">
+              <span className="tree-kind-icon">
+                {isFolder ? <FolderOutlined /> : <FileOutlined />}
+              </span>
+              <strong>{node.candidate.name}</strong>
+              {verdict ? (
+                <span className={`tree-verdict tree-verdict-${verdict.verdict}`}>
+                  {AI_VERDICT_META[verdict.verdict].label}
+                  <small>{Math.round(verdict.confidence * 100)}%</small>
+                </span>
+              ) : null}
+            </div>
+            <div className="tree-node-meta">
+              <span>{formatBytes(node.candidate.sizeBytes)}</span>
+              <span className="meta-dot" />
+              <span>{formatCount(node.candidate.fileCount)} 个文件</span>
+              <span className="meta-dot" />
+              <span>最近变化 {formatAge(node.candidate.ageDays)}前</span>
+              {node.childrenTruncated ? (
+                <>
+                  <span className="meta-dot" />
+                  <span>仅显示前 200 个子项</span>
+                </>
+              ) : null}
+            </div>
+            {verdict ? <p className="tree-node-reason">{verdict.reason}</p> : null}
+          </div>
+
+          <div className="tree-node-actions">
+            <Button
+              size="small"
+              icon={<ExperimentOutlined />}
+              loading={analyzingId === id}
+              disabled={!active || busy}
+              onClick={() => {
+                void analyzeNode(id);
+              }}
+              data-testid={`tree-analyze-${id}`}
+            >
+              {isFolder ? 'AI 研判子项' : 'AI 研判'}
+            </Button>
+            <Button
+              size="small"
+              icon={<EyeInvisibleOutlined />}
+              disabled={processing || bulkLoading || analyzingId !== null}
+              onClick={() => handleIgnoreNode(id)}
+              data-testid={`tree-ignore-${id}`}
+            >
+              不处理
+            </Button>
+          </div>
+        </div>
+
+        {isFolder && node.expanded ? (
+          <div className="tree-children">
+            {node.childrenIds.length === 0 ? (
+              <div
+                className="tree-empty-child"
+                style={{ paddingLeft: 44 + node.depth * 22 }}
+              >
+                空目录，或子项已全部处理
+              </div>
+            ) : (
+              node.childrenIds.map((childId) => renderNode(childId))
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <Modal
+        open
+        title={`目录树研判 · ${root.name}`}
+        centered
+        width={1120}
+        footer={null}
+        destroyOnHidden
+        closable={!processing}
+        mask={{ closable: !processing }}
+        onCancel={processing ? undefined : onClose}
+        styles={{ body: { paddingTop: 8 } }}
+      >
+        <div className="tree-review" data-testid="tree-review">
+          <div className="tree-review-head">
+            <div className="tree-review-copy">
+              <div className="panel-kicker">DIRECTORY TREE</div>
+              <h2>{root.name}</h2>
+              <code>{root.path}</code>
+              <div className="tree-review-meta">
+                <span>{formatBytes(root.sizeBytes)}</span>
+                <span className="meta-dot" />
+                <span>{formatCount(root.fileCount)} 个文件</span>
+              </div>
+            </div>
+            <div className="tree-review-controls">
+              <label htmlFor="tree-depth-select">批量展开</label>
+              <Select
+                id="tree-depth-select"
+                size="small"
+                value={targetDepth}
+                options={DEPTH_OPTIONS}
+                disabled={busy}
+                onChange={setTargetDepth}
+                data-testid="tree-depth-select"
+              />
+              <Button
+                size="small"
+                loading={bulkLoading}
+                disabled={busy}
+                onClick={() => {
+                  void loadToDepth(targetDepth);
+                }}
+                data-testid="tree-load-depth"
+              >
+                展开到该层
+              </Button>
+            </div>
+          </div>
+
+          <div className="tree-review-note">
+            <SafetyCertificateOutlined />
+            <span>
+              AI 只研判你点击的节点：目录节点发送它的直接子项（最多前 {TREE_AI_CHILD_LIMIT}{' '}
+              大项），文件节点发送文件本身。不会一次性分析整棵树；下钻到哪一层由你决定。
+            </span>
+          </div>
+
+          <div className="tree-scroll">
+            {nodes[root.id] ? (
+              <div className="tree-list">{renderNode(root.id)}</div>
+            ) : (
+              <div className="tree-empty">
+                根目录已处理，关闭结果窗口后会自动关闭目录树。
+              </div>
+            )}
+          </div>
+
+          <div className="tree-selection-bar">
+            <div className="tree-selection-info">
+              <strong>{formatBytes(selectedBytes)}</strong>
+              <span>已选 {selectedIds.length} 项</span>
+            </div>
+            <ModeControl value={mode} onChange={setMode} size="small" disabled={busy} />
+            <div className="tree-selection-actions">
+              {deleteRecommendationIds.length > 0 ? (
+                <Button
+                  size="small"
+                  type="dashed"
+                  disabled={busy}
+                  onClick={() => setSelectedIds(deleteRecommendationIds)}
+                  data-testid="tree-bulk-select"
+                >
+                  勾选 AI 建议清理（{deleteRecommendationIds.length}）
+                </Button>
+              ) : null}
+              <Button
+                size="small"
+                disabled={selectedIds.length === 0 || busy}
+                onClick={() => setSelectedIds([])}
+              >
+                清空选择
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<DeleteOutlined />}
+                disabled={selectedIds.length === 0 || busy}
+                onClick={() => setConfirmOpen(true)}
+                data-testid="tree-clean-selected"
+              >
+                清理所选
+              </Button>
+              <Button
+                size="small"
+                disabled={processing}
+                onClick={onClose}
+                data-testid="tree-close"
+              >
+                关闭
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <CleanConfirmModal
+        open={confirmOpen}
+        title="确认清理这些目录树项目？"
+        intro="以下项目由你在目录树中手动勾选。AI 建议只是辅助；清理后对应节点会从目录树中移除。"
+        items={confirmItems}
+        mode={mode}
+        onModeChange={setMode}
+        requireAck
+        processing={processing}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          void handleConfirmClean();
+        }}
+      />
+
+      <CleanResultModal
+        open={resultOpen}
+        result={result}
+        onClose={() => {
+          setResultOpen(false);
+          if (rootCleaned) {
+            onClose();
+          }
+        }}
+      />
+    </>
+  );
+}

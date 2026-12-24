@@ -142,6 +142,11 @@ export interface AiCandidate {
   extension: string | null;
 }
 
+export interface AiTreeChildren {
+  items: AiCandidate[];
+  truncated: boolean;
+}
+
 export type AiVerdictValue = 'delete' | 'keep' | 'review';
 
 export interface AiVerdict {

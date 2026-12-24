@@ -251,6 +251,73 @@ test.describe('AI 研判', () => {
     await expect(page.locator('#llm-model')).toHaveValue('deepseek-chat');
   });
 
+  test('大目录可以在目录树中按层下钻并单独研判', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'drivetidy-llm',
+        JSON.stringify({
+          config: {
+            protocol: 'openai',
+            endpoint: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            apiKey: 'sk-e2e-tree',
+            proxy: '',
+          },
+          modelOptions: ['deepseek-chat'],
+          enabled: true,
+        }),
+      );
+    });
+    await page.goto('/ai-review');
+    await waitForScan(page);
+
+    const scanButton = page.getByTestId('ai-scan-candidates');
+    if ((await scanButton.count()) > 0) {
+      await scanButton.click();
+    }
+    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId('tree-open-demo-cand-8').click();
+    await expect(page.getByTestId('tree-review')).toBeVisible();
+    await expect(page.getByTestId('tree-node-demo-tree-hf')).toBeVisible();
+
+    await page.getByTestId('tree-depth-select').click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('tree-depth-select')).toContainText('2 层');
+    await page.getByTestId('tree-load-depth').click();
+    await expect(page.getByTestId('tree-node-demo-tree-hf-datasets')).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId('tree-analyze-demo-cand-8').click();
+    await expect(page.getByTestId('tree-node-demo-tree-hf')).toContainText(
+      '建议清理',
+      { timeout: 20_000 },
+    );
+
+    await page.getByTestId('tree-ignore-demo-tree-torch').click();
+    await expect(page.getByTestId('tree-node-demo-tree-torch')).toBeHidden();
+    await expect(page.getByTestId('ai-open-ignored')).toContainText(
+      '不处理清单（1）',
+    );
+
+    await page.getByTestId('tree-select-demo-tree-hf').click();
+    await page.getByTestId('tree-clean-selected').click();
+    await expect(page.getByTestId('confirm-ack')).toBeVisible();
+    await page.getByTestId('confirm-ack').click();
+    await page.getByTestId('confirm-clean').click();
+    await expect(page.getByTestId('clean-result')).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId('result-done').click();
+    await expect(page.getByTestId('tree-node-demo-tree-hf')).toBeHidden();
+
+    await page.getByTestId('tree-close').click();
+    await expect(page.getByTestId('tree-review')).toBeHidden();
+  });
+
   test('填写 Key 后可以分析候选并按确认流程清理', async ({ page }) => {
     await page.goto('/settings');
     await waitForScan(page);
@@ -288,15 +355,15 @@ test.describe('AI 研判', () => {
     await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('ai-bulk-select')).toBeVisible();
 
-    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
-    await page.getByTestId('candidate-ignore-demo-cand-8').click();
-    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeHidden();
+    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible();
+    await page.getByTestId('tree-root-ignore-demo-cand-8').click();
+    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeHidden();
     await page.getByTestId('ai-open-ignored').click();
     await expect(page.getByTestId('ignored-modal')).toBeVisible();
     await page.getByTestId('ignored-restore-demo-cand-8').click();
     await page.getByTestId('ignored-close').click();
     await expect(page.getByTestId('ignored-modal')).toBeHidden();
-    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
+    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible();
 
     await page.getByTestId('ai-bulk-select').click();
     await page.getByTestId('ai-open-confirm').click();

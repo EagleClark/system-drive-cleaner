@@ -7,6 +7,7 @@ import {
   demoCleanRules,
   demoClearHistory,
   demoHistory,
+  demoTreeChildren,
   demoVerdicts,
 } from '../demo/demoData';
 import {
@@ -15,6 +16,7 @@ import {
   demoStartScan,
 } from '../demo/demoScan';
 import type {
+  AiTreeChildren,
   AiVerdict,
   AppInfo,
   CleanResult,
@@ -117,6 +119,15 @@ export async function apiLlmModels(config: LlmConfig): Promise<string[]> {
     return invokeDesktop<string[]>('llm_models', { config });
   }
   return [...DEMO_MODELS];
+}
+
+export async function apiTreeChildren(
+  parentId: string,
+): Promise<AiTreeChildren> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<AiTreeChildren>('ai_tree_children', { parentId });
+  }
+  return demoTreeChildren(parentId);
 }
 
 export async function apiGetHistory(): Promise<HistoryEntry[]> {

@@ -1,6 +1,7 @@
 import { CLEANUP_RULES, findRule } from '../rules';
 import type {
   AiCandidate,
+  AiTreeChildren,
   AiVerdict,
   CleanResult,
   CleanedItemResult,
@@ -80,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.4.0',
+  version: '0.5.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -193,6 +194,173 @@ const INITIAL_CANDIDATES: AiCandidate[] = [
   },
 ];
 
+const DEMO_TREE_CHILDREN: Record<string, AiCandidate[]> = {
+  'demo-cand-8': [
+    {
+      id: 'demo-tree-hf',
+      name: 'huggingface',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\huggingface',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 1.25 * GB,
+      fileCount: 12840,
+      modifiedAt: Date.now() - 42 * DAY,
+      ageDays: 42,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-pip',
+      name: 'pip',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\pip',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 820 * MB,
+      fileCount: 5400,
+      modifiedAt: Date.now() - 16 * DAY,
+      ageDays: 16,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-torch',
+      name: 'torch',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\torch',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 310 * MB,
+      fileCount: 940,
+      modifiedAt: Date.now() - 2 * DAY,
+      ageDays: 2,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-index',
+      name: 'index.json',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\index.json',
+      kind: 'file',
+      source: '目录树',
+      sizeBytes: 3 * MB,
+      fileCount: 1,
+      modifiedAt: Date.now() - DAY,
+      ageDays: 1,
+      extension: 'json',
+    },
+    {
+      id: 'demo-tree-lock',
+      name: 'cache.lock',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\cache.lock',
+      kind: 'file',
+      source: '目录树',
+      sizeBytes: 2 * MB,
+      fileCount: 1,
+      modifiedAt: Date.now() - 12 * DAY,
+      ageDays: 12,
+      extension: 'lock',
+    },
+  ],
+  'demo-tree-hf': [
+    {
+      id: 'demo-tree-hf-datasets',
+      name: 'datasets',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\huggingface\\datasets',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 700 * MB,
+      fileCount: 6000,
+      modifiedAt: Date.now() - 42 * DAY,
+      ageDays: 42,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-hf-hub',
+      name: 'hub',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\huggingface\\hub',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 520 * MB,
+      fileCount: 6800,
+      modifiedAt: Date.now() - 30 * DAY,
+      ageDays: 30,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-hf-token',
+      name: 'token',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\huggingface\\token',
+      kind: 'file',
+      source: '目录树',
+      sizeBytes: MB,
+      fileCount: 1,
+      modifiedAt: Date.now() - 90 * DAY,
+      ageDays: 90,
+      extension: null,
+    },
+  ],
+  'demo-tree-pip': [
+    {
+      id: 'demo-tree-pip-http',
+      name: 'http-v2',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\pip\\http-v2',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 500 * MB,
+      fileCount: 3400,
+      modifiedAt: Date.now() - 16 * DAY,
+      ageDays: 16,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-pip-wheels',
+      name: 'wheels',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\pip\\wheels',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 300 * MB,
+      fileCount: 1900,
+      modifiedAt: Date.now() - 20 * DAY,
+      ageDays: 20,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-pip-selfcheck',
+      name: 'selfcheck.json',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\pip\\selfcheck.json',
+      kind: 'file',
+      source: '目录树',
+      sizeBytes: MB,
+      fileCount: 1,
+      modifiedAt: Date.now() - 16 * DAY,
+      ageDays: 16,
+      extension: 'json',
+    },
+  ],
+  'demo-tree-torch': [
+    {
+      id: 'demo-tree-torch-hub',
+      name: 'hub',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\torch\\hub',
+      kind: 'folder',
+      source: '目录树',
+      sizeBytes: 250 * MB,
+      fileCount: 800,
+      modifiedAt: Date.now() - 2 * DAY,
+      ageDays: 2,
+      extension: null,
+    },
+    {
+      id: 'demo-tree-torch-version',
+      name: 'version',
+      path: 'C:\\Users\\Demo\\AppData\\Local\\.cache\\torch\\version',
+      kind: 'file',
+      source: '目录树',
+      sizeBytes: MB,
+      fileCount: 1,
+      modifiedAt: Date.now() - 2 * DAY,
+      ageDays: 2,
+      extension: null,
+    },
+  ],
+};
+
 const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
   'demo-cand-1': {
     verdict: 'delete',
@@ -241,6 +409,72 @@ const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
     confidence: 0.48,
     reason: '体积较大的应用数据目录，名称不明确，无法确认是否可重建。',
     risk: 'high',
+  },
+  'demo-tree-hf': {
+    verdict: 'delete',
+    confidence: 0.86,
+    reason: '旧模型缓存目录，未使用时可重新下载。',
+    risk: 'medium',
+  },
+  'demo-tree-hf-datasets': {
+    verdict: 'delete',
+    confidence: 0.82,
+    reason: '长期未更新的数据集缓存，可重新下载。',
+    risk: 'medium',
+  },
+  'demo-tree-hf-hub': {
+    verdict: 'review',
+    confidence: 0.58,
+    reason: '模型权重缓存；如果本地仍有模型依赖，应保留。',
+    risk: 'high',
+  },
+  'demo-tree-hf-token': {
+    verdict: 'keep',
+    confidence: 0.95,
+    reason: '这是登录令牌，不能删除。',
+    risk: 'high',
+  },
+  'demo-tree-pip': {
+    verdict: 'review',
+    confidence: 0.55,
+    reason: 'pip 下载缓存可能被正在安装的环境引用，建议先确认。',
+    risk: 'medium',
+  },
+  'demo-tree-pip-http': {
+    verdict: 'delete',
+    confidence: 0.8,
+    reason: '旧的 HTTP 下载缓存，可重新获取。',
+    risk: 'low',
+  },
+  'demo-tree-pip-wheels': {
+    verdict: 'keep',
+    confidence: 0.76,
+    reason: '本地 wheel 包可能用于离线安装，建议保留。',
+    risk: 'high',
+  },
+  'demo-tree-torch': {
+    verdict: 'keep',
+    confidence: 0.84,
+    reason: 'PyTorch 扩展与版本信息，可能仍被本地环境使用。',
+    risk: 'high',
+  },
+  'demo-tree-torch-hub': {
+    verdict: 'keep',
+    confidence: 0.78,
+    reason: '模型扩展缓存，可能与当前训练环境绑定。',
+    risk: 'high',
+  },
+  'demo-tree-index': {
+    verdict: 'review',
+    confidence: 0.5,
+    reason: '不确定该索引文件的用途，建议先打开所在位置确认。',
+    risk: 'medium',
+  },
+  'demo-tree-lock': {
+    verdict: 'review',
+    confidence: 0.52,
+    reason: '锁文件可能用于缓存并发控制，建议确认后再处理。',
+    risk: 'low',
   },
 };
 
@@ -327,8 +561,31 @@ export function demoCandidates(): AiCandidate[] {
   return INITIAL_CANDIDATES.filter((candidate) => !state.removedCandidates.has(candidate.id));
 }
 
+function demoTreeCandidates(): AiCandidate[] {
+  return Object.values(DEMO_TREE_CHILDREN)
+    .flat()
+    .filter((candidate) => !state.removedCandidates.has(candidate.id));
+}
+
+function demoAllCandidates(): AiCandidate[] {
+  return [...demoCandidates(), ...demoTreeCandidates()];
+}
+
+export function demoTreeChildren(parentId: string): AiTreeChildren {
+  if (state.removedCandidates.has(parentId)) {
+    return { items: [], truncated: false };
+  }
+
+  return {
+    items: (DEMO_TREE_CHILDREN[parentId] ?? []).filter(
+      (candidate) => !state.removedCandidates.has(candidate.id),
+    ),
+    truncated: false,
+  };
+}
+
 export function demoVerdicts(candidateIds: string[]): AiVerdict[] {
-  const candidates = demoCandidates();
+  const candidates = demoAllCandidates();
 
   return candidateIds
     .filter((id) => candidates.some((candidate) => candidate.id === id))
@@ -399,7 +656,7 @@ export function demoCleanRules(ruleIds: string[], permanent: boolean): CleanResu
 }
 
 export function demoCleanCandidates(candidateIds: string[], permanent: boolean): CleanResult {
-  const candidates = demoCandidates();
+  const candidates = demoAllCandidates();
   const items: CleanedItemResult[] = [];
 
   for (const candidate of candidates) {

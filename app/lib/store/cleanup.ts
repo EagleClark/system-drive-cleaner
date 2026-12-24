@@ -83,8 +83,10 @@ interface CleanupState {
   setCandidateSelection: (candidateIds: string[]) => void;
   clearCandidateSelection: () => void;
   ignoreCandidate: (candidateId: string) => void;
+  ignoreCandidateObject: (candidate: AiCandidate) => void;
   unignoreCandidate: (candidateId: string) => void;
   restoreAllIgnoredCandidates: () => void;
+  removeCandidateIds: (candidateIds: string[]) => void;
   analyzeAll: (config: LlmConfig) => Promise<AiVerdict[] | null>;
   cleanRules: (mode: CleanTransport) => Promise<CleanResult>;
   cleanCandidates: (mode: CleanTransport) => Promise<CleanResult>;
@@ -656,30 +658,37 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     });
   },
   clearCandidateSelection: () => set({ selectedCandidateIds: [] }),
+  ignoreCandidateObject: (candidate) => {
+    const state = get();
+    const existing = state.candidates.find((item) => item.id === candidate.id);
+    const ignoredCandidate = existing ?? candidate;
+    const candidates = state.candidates.filter(
+      (item) => item.id !== candidate.id,
+    );
+    const ignoredCandidates = state.ignoredCandidates.some(
+      (item) => item.id === candidate.id,
+    )
+      ? state.ignoredCandidates.map((item) =>
+          item.id === candidate.id ? ignoredCandidate : item,
+        )
+      : [...state.ignoredCandidates, ignoredCandidate];
+    const verdicts = { ...state.verdicts };
+    delete verdicts[candidate.id];
+    const selectedCandidateIds = state.selectedCandidateIds.filter(
+      (id) => id !== candidate.id,
+    );
+
+    set({ candidates, ignoredCandidates, verdicts, selectedCandidateIds });
+    writeIgnoredCandidates(ignoredCandidates);
+    persistCandidates(state.appInfo, candidates, verdicts);
+  },
   ignoreCandidate: (candidateId) => {
     const state = get();
     const candidate = state.candidates.find((item) => item.id === candidateId);
     if (!candidate) {
       return;
     }
-
-    const candidates = state.candidates.filter((item) => item.id !== candidateId);
-    const ignoredCandidates = state.ignoredCandidates.some(
-      (item) => item.id === candidateId,
-    )
-      ? state.ignoredCandidates.map((item) =>
-          item.id === candidateId ? candidate : item,
-        )
-      : [...state.ignoredCandidates, candidate];
-    const verdicts = { ...state.verdicts };
-    delete verdicts[candidateId];
-    const selectedCandidateIds = state.selectedCandidateIds.filter(
-      (id) => id !== candidateId,
-    );
-
-    set({ candidates, ignoredCandidates, verdicts, selectedCandidateIds });
-    writeIgnoredCandidates(ignoredCandidates);
-    persistCandidates(state.appInfo, candidates, verdicts);
+    get().ignoreCandidateObject(candidate);
   },
   unignoreCandidate: (candidateId) => {
     const state = get();
@@ -693,11 +702,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const ignoredCandidates = state.ignoredCandidates.filter(
       (item) => item.id !== candidateId,
     );
-    const candidates = state.candidates.some((item) => item.id === candidateId)
-      ? state.candidates
-      : [...state.candidates, candidate].sort(
-          (left, right) => right.sizeBytes - left.sizeBytes,
-        );
+    const candidates =
+      candidate.source === '目录树'
+        ? state.candidates
+        : state.candidates.some((item) => item.id === candidateId)
+          ? state.candidates
+          : [...state.candidates, candidate].sort(
+              (left, right) => right.sizeBytes - left.sizeBytes,
+            );
 
     set({ candidates, ignoredCandidates });
     writeIgnoredCandidates(ignoredCandidates);
@@ -710,7 +722,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     }
 
     const byId = new Map<string, AiCandidate>();
-    for (const candidate of [...state.candidates, ...state.ignoredCandidates]) {
+    for (const candidate of [
+      ...state.candidates,
+      ...state.ignoredCandidates.filter((item) => item.source !== '目录树'),
+    ]) {
       byId.set(candidate.id, candidate);
     }
     const candidates = Array.from(byId.values()).sort(
@@ -721,12 +736,33 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     writeIgnoredCandidates([]);
     persistCandidates(state.appInfo, candidates, state.verdicts);
   },
+  removeCandidateIds: (candidateIds) => {
+    const state = get();
+    const removed = new Set(candidateIds);
+    const candidates = state.candidates.filter(
+      (candidate) => !removed.has(candidate.id),
+    );
+    const verdicts = Object.fromEntries(
+      Object.entries(state.verdicts).filter(([id]) => !removed.has(id)),
+    );
+    const selectedCandidateIds = state.selectedCandidateIds.filter(
+      (id) => !removed.has(id),
+    );
+
+    set({ candidates, verdicts, selectedCandidateIds });
+    persistCandidates(state.appInfo, candidates, verdicts);
+  },
   analyzeAll: async (config) => {
     if (get().analyzing) {
       return null;
     }
 
-    const ids = get().candidates.map((candidate) => candidate.id);
+    const ids = get()
+      .candidates.filter(
+        (candidate) =>
+          candidate.source !== '大目录' && candidate.source !== '目录树',
+      )
+      .map((candidate) => candidate.id);
 
     if (ids.length === 0) {
       set({

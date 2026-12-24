@@ -4,8 +4,10 @@ use crate::cleaner::platform::{
   modified_millis, normalize_for_compare, normalize_lexical, now_millis, path_is_same_or_ancestor,
 };
 use crate::cleaner::rules::{all_rules, expand_rule_paths};
-use crate::cleaner::scan::measure_paths_with_cancel;
-use crate::cleaner::types::{AiCandidate, CleanMethod, CleanResult, CleanedItemResult};
+use crate::cleaner::scan::{measure_paths, measure_paths_with_cancel};
+use crate::cleaner::types::{
+  AiCandidate, AiTreeChildren, CleanMethod, CleanResult, CleanedItemResult,
+};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
@@ -22,6 +24,7 @@ const CACHE_CANDIDATE_LIMIT: usize = 20;
 const LARGE_DIR_CANDIDATE_LIMIT: usize = 20;
 const FILE_CANDIDATE_LIMIT: usize = 12;
 const TOTAL_CANDIDATE_LIMIT: usize = 52;
+const TREE_CHILD_LIMIT: usize = 200;
 
 #[derive(Default)]
 pub struct CandidateStore(pub Mutex<Vec<AiCandidate>>);
@@ -44,6 +47,28 @@ impl CandidateStore {
       .iter()
       .filter_map(|id| guard.iter().find(|candidate| &candidate.id == id).cloned())
       .collect()
+  }
+
+  pub fn find_one(&self, id: &str) -> Option<AiCandidate> {
+    let guard = self
+      .0
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.iter().find(|candidate| candidate.id == id).cloned()
+  }
+
+  pub fn upsert(&self, items: Vec<AiCandidate>) {
+    let mut guard = self
+      .0
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for item in items {
+      if let Some(existing) = guard.iter_mut().find(|entry| entry.id == item.id) {
+        *existing = item;
+      } else {
+        guard.push(item);
+      }
+    }
   }
 
   pub fn remove(&self, ids: &[String]) {
@@ -445,6 +470,7 @@ fn collect_large_directory_candidates(
     if (only_hidden && !is_hidden_directory(&name, &metadata))
       || skip_large_directory_name(&name)
       || overlaps_builtin_roots(&path, &collector.builtin_roots)
+      || ensure_safe_candidate(&path).is_err()
     {
       continue;
     }
@@ -665,6 +691,114 @@ fn ensure_safe_candidate(path: &Path) -> Result<(), String> {
   }
 
   Ok(())
+}
+
+fn display_candidate_path(path: &Path) -> String {
+  path
+    .to_string_lossy()
+    .strip_prefix(r"\\?\")
+    .map(str::to_string)
+    .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
+pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeChildren, String> {
+  let parent = store
+    .find_one(parent_id)
+    .ok_or_else(|| "目录树节点已过期，请重新查找候选。".to_string())?;
+
+  if parent.kind != "folder" {
+    return Err("只有文件夹节点可以展开目录树。".into());
+  }
+
+  let parent_path = Path::new(&parent.path);
+  ensure_safe_candidate(parent_path)?;
+  let read =
+    fs::read_dir(parent_path).map_err(|error| format!("无法读取目录 {}：{error}", parent.path))?;
+  let now = now_millis();
+  let own_data = env_path("LOCALAPPDATA").map(|local| normalize_lexical(&local.join("DriveTidy")));
+  let mut jobs: Vec<(PathBuf, String, fs::Metadata)> = Vec::new();
+
+  for entry in read.flatten() {
+    let Ok(metadata) = entry.metadata() else {
+      continue;
+    };
+    if metadata_is_reparse_point(&metadata) {
+      continue;
+    }
+
+    let path = entry.path();
+    if own_data
+      .as_ref()
+      .is_some_and(|own| path_is_same_or_ancestor(own, &normalize_lexical(&path)))
+    {
+      continue;
+    }
+
+    jobs.push((
+      path,
+      entry.file_name().to_string_lossy().to_string(),
+      metadata,
+    ));
+  }
+
+  let items: Vec<AiCandidate> = jobs
+    .par_iter()
+    .filter_map(|(path, name, metadata)| {
+      let (kind, bytes, file_count, modified_at, extension) = if metadata.is_dir() {
+        let measured = measure_paths(path, true);
+        let modified_at = if measured.newest_modified_at > 0 {
+          measured.newest_modified_at
+        } else {
+          modified_millis(metadata)
+        };
+        (
+          "folder",
+          measured.bytes,
+          measured.file_count,
+          modified_at,
+          None,
+        )
+      } else if metadata.is_file() {
+        (
+          "file",
+          metadata.len(),
+          1,
+          modified_millis(metadata),
+          path
+            .extension()
+            .map(|value| value.to_string_lossy().to_lowercase()),
+        )
+      } else {
+        return None;
+      };
+
+      Some(AiCandidate {
+        id: stable_id(path),
+        name: name.clone(),
+        path: display_candidate_path(path),
+        kind: kind.into(),
+        source: "目录树".into(),
+        size_bytes: bytes,
+        file_count,
+        modified_at,
+        age_days: age_days(modified_at, now),
+        extension,
+      })
+    })
+    .collect();
+
+  let mut items = items;
+  items.sort_by(|left, right| {
+    right
+      .size_bytes
+      .cmp(&left.size_bytes)
+      .then_with(|| left.name.cmp(&right.name))
+  });
+  let truncated = items.len() > TREE_CHILD_LIMIT;
+  items.truncate(TREE_CHILD_LIMIT);
+  store.upsert(items.clone());
+
+  Ok(AiTreeChildren { items, truncated })
 }
 
 pub fn clean_candidates(
@@ -929,6 +1063,47 @@ mod tests {
     assert_eq!(collector.candidates.len(), 1);
     assert_eq!(collector.candidates[0].name, "用户目录 / .cache");
     let _ = fs::remove_dir_all(base);
+  }
+
+  #[test]
+  fn tree_children_lists_sorted_children_and_registers_them() {
+    let root = test_temp_path("tree-root");
+    let large = root.join("large-folder");
+    let small = root.join("small.bin");
+    fs::create_dir_all(&large).unwrap();
+    fs::write(large.join("data.bin"), vec![1u8; 1024]).unwrap();
+    fs::write(&small, vec![2u8; 10]).unwrap();
+
+    let store = CandidateStore::default();
+    store.replace(vec![AiCandidate {
+      id: "tree-root".into(),
+      name: "tree-root".into(),
+      path: root.to_string_lossy().to_string(),
+      kind: "folder".into(),
+      source: "大目录".into(),
+      size_bytes: 1034,
+      file_count: 2,
+      modified_at: now_millis(),
+      age_days: 0,
+      extension: None,
+    }]);
+
+    let result = tree_children(&store, "tree-root").unwrap();
+
+    assert!(!result.truncated);
+    assert_eq!(result.items.len(), 2);
+    assert_eq!(result.items[0].name, "large-folder");
+    assert_eq!(result.items[0].kind, "folder");
+    assert_eq!(result.items[0].source, "目录树");
+    assert_eq!(result.items[0].size_bytes, 1024);
+    assert_eq!(result.items[0].file_count, 1);
+    assert_eq!(result.items[1].name, "small.bin");
+    assert_eq!(result.items[1].kind, "file");
+    assert_eq!(result.items[1].size_bytes, 10);
+    assert_eq!(result.items[1].extension.as_deref(), Some("bin"));
+    assert!(store.find_one(&result.items[0].id).is_some());
+
+    let _ = fs::remove_dir_all(root);
   }
 
   #[cfg(windows)]

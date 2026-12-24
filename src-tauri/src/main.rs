@@ -26,6 +26,7 @@ fn main() {
       cleaner::llm_analyze,
       cleaner::llm_test,
       cleaner::llm_models,
+      cleaner::ai_tree_children,
       cleaner::get_history,
       cleaner::clear_history,
       cleaner::relaunch_as_admin

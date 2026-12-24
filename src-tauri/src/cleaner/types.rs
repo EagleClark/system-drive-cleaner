@@ -160,6 +160,13 @@ pub struct AiCandidate {
   pub extension: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTreeChildren {
+  pub items: Vec<AiCandidate>,
+  pub truncated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiVerdict {

@@ -55,7 +55,7 @@ export default function AboutPage() {
                 <span>Windows C 盘分级清理与 LLM 辅助研判工具</span>
               </div>
             </div>
-            <span className="settings-version">v{appInfo?.version ?? '0.4.0'}</span>
+            <span className="settings-version">v{appInfo?.version ?? '0.5.0'}</span>
           </div>
 
           <p className="about-copy about-lead">
@@ -104,6 +104,9 @@ export default function AboutPage() {
               <li>
                 AI 研判只发送候选项目的元数据；路径中的用户名会替换为{' '}
                 <code>%USERPROFILE%</code>，不会读取或上传文件内容。
+              </li>
+              <li>
+                大目录按目录树逐层展开；只有点击某个节点的 AI 按钮，才会发送该节点的直接子项（最多前 24 大项）。
               </li>
               <li>
                 API Key 只保存在本机 WebView 的 localStorage 中，不会发送到 DriveTidy 服务器。

@@ -164,6 +164,44 @@ describe('AI 研判', () => {
     await user.click(screen.getByTestId('ignored-close'));
     expect(useCleanup.getState().ignoredCandidates).toHaveLength(0);
   });
+
+  it('可以在目录树中下钻并单独研判节点', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-tree-test' });
+    renderWithAntd(<AiReviewPage />);
+
+    const scanButton = await screen.findByTestId('ai-scan-candidates');
+    await user.click(scanButton);
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('tree-root-demo-cand-8')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+
+    await user.click(screen.getByTestId('tree-open-demo-cand-8'));
+    expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('tree-node-demo-tree-hf')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('tree-analyze-demo-cand-8'));
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('tree-node-demo-tree-hf')).toHaveTextContent(
+          '建议清理',
+        );
+      },
+      { timeout: 3_000 },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tree-ignore-demo-tree-torch')).toBeEnabled();
+    });
+    await user.click(screen.getByTestId('tree-ignore-demo-tree-torch'));
+    expect(screen.queryByTestId('tree-node-demo-tree-torch')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-open-ignored')).toHaveTextContent('不处理清单（1）');
+  });
 });
 
 describe('清理记录与设置', () => {

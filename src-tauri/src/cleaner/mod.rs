@@ -13,7 +13,8 @@ use scan_job::{ScanManager, ScanMode};
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use types::{
-  AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig, ScanStateSnapshot,
+  AiTreeChildren, AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig,
+  ScanStateSnapshot,
 };
 
 fn history_mode(result: &CleanResult) -> String {
@@ -134,6 +135,16 @@ pub async fn llm_test(config: LlmConfig) -> Result<String, String> {
 #[tauri::command]
 pub async fn llm_models(config: LlmConfig) -> Result<Vec<String>, String> {
   llm::fetch_models(&config).await
+}
+
+#[tauri::command]
+pub async fn ai_tree_children(app: AppHandle, parent_id: String) -> Result<AiTreeChildren, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    let store = app.state::<CandidateStore>();
+    candidates::tree_children(&store, &parent_id)
+  })
+  .await
+  .map_err(|error| format!("读取目录树失败：{error}"))?
 }
 
 #[tauri::command]
