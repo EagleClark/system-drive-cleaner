@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ApartmentOutlined,
   ArrowRightOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
@@ -277,11 +278,11 @@ export default function DashboardPage() {
                 去配置 <ArrowRightOutlined />
               </AppLink>
             ) : candidatesLoaded && candidates.length > 0 ? (
-              <AppLink href="/ai-review" className="text-link">
+              <AppLink href="/cleanup" className="text-link">
                 去看看 <ArrowRightOutlined />
               </AppLink>
             ) : !candidatesLoaded ? (
-              <AppLink href="/ai-review" className="text-link">
+              <AppLink href="/cleanup" className="text-link">
                 去查找 <ArrowRightOutlined />
               </AppLink>
             ) : (
@@ -321,7 +322,9 @@ export default function DashboardPage() {
               {history.slice(0, 3).map((entry) => (
                 <div className="recent-history-row" key={entry.id}>
                   <div className="recent-history-icon">
-                    {entry.source === 'ai' ? (
+                    {entry.source === 'mixed' ? (
+                      <ApartmentOutlined />
+                    ) : entry.source === 'ai' ? (
                       <RobotOutlined />
                     ) : (
                       <DeleteOutlined />

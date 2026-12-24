@@ -16,7 +16,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/', label: '空间概览' },
       { href: '/cleanup', label: '清理建议' },
-      { href: '/ai-review', label: 'AI 研判' },
     ],
   },
   {

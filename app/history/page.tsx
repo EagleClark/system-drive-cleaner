@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ApartmentOutlined,
   DeleteOutlined,
   HistoryOutlined,
   RobotOutlined,
@@ -138,7 +139,13 @@ export default function HistoryPage() {
                 <div className="history-entry-head">
                   <div className="history-entry-title-line">
                     <span className="history-entry-icon">
-                      {entry.source === 'ai' ? <RobotOutlined /> : <DeleteOutlined />}
+                      {entry.source === 'mixed' ? (
+                        <ApartmentOutlined />
+                      ) : entry.source === 'ai' ? (
+                        <RobotOutlined />
+                      ) : (
+                        <DeleteOutlined />
+                      )}
                     </span>
                     <strong>{HISTORY_SOURCE_LABELS[entry.source]}</strong>
                     <span className="history-mode-chip">

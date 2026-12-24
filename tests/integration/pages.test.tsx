@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import AiReviewPage from '@/app/ai-review/page';
 import AboutPage from '@/app/about/page';
 import CleanupPage from '@/app/cleanup/page';
 import HistoryPage from '@/app/history/page';
@@ -91,16 +90,75 @@ describe('清理建议', () => {
     expect(screen.getByTestId('rule-checkbox-recycle-bin')).not.toBeChecked();
     expect(screen.getByTestId('rule-checkbox-user-temp')).toBeChecked();
   });
+
+  it('建议先确认的规则项也可以进行 AI 研判', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-rule-test' });
+    renderWithAntd(<CleanupPage />);
+
+    await user.click(screen.getByTestId('rule-ai-npm-cache'));
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('rule-verdict-npm-cache')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+    expect(useCleanup.getState().ruleVerdicts['npm-cache']).toBeTruthy();
+  });
+
+  it('规则项与 AI 候选可以在同一个确认流程中清理', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-mixed-test' });
+    renderWithAntd(<CleanupPage />);
+
+    await useCleanup.getState().scanOnlyCandidates();
+    await waitFor(
+      () => {
+        expect(
+          screen.getByTestId('candidate-checkbox-demo-cand-1'),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+    await user.click(screen.getByTestId('select-group-caution'));
+    expect(screen.getByTestId('candidate-checkbox-demo-cand-1')).toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-npm-cache')).toBeChecked();
+    await user.click(screen.getByTestId('clear-group-caution'));
+    expect(screen.getByTestId('candidate-checkbox-demo-cand-1')).not.toBeChecked();
+    expect(screen.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
+
+    await user.click(screen.getByTestId('candidate-checkbox-demo-cand-1'));
+    await user.click(screen.getByTestId('open-confirm'));
+    await user.click(await screen.findByTestId('confirm-ack'));
+    await user.click(screen.getByTestId('confirm-clean'));
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('clean-result')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+    expect(
+      useCleanup
+        .getState()
+        .candidates.some((candidate) => candidate.id === 'demo-cand-1'),
+    ).toBe(false);
+    expect(
+      useCleanup
+        .getState()
+        .report?.items.find((item) => item.ruleId === 'user-temp')?.exists,
+    ).toBe(false);
+    expect(useCleanup.getState().history[0]?.source).toBe('mixed');
+  });
 });
 
 describe('AI 研判', () => {
   it('模型未配置时保持关闭，配置后可查找候选并研判', async () => {
     const user = userEvent.setup();
-    renderWithAntd(<AiReviewPage />);
+    renderWithAntd(<CleanupPage />);
 
-    expect(screen.queryByTestId('ai-analyze-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cleanup-ai-analyze-all')).not.toBeInTheDocument();
     expect(screen.getByTestId('model-chip')).toHaveTextContent('还差 API Key');
-    expect(screen.getByText('先配置模型，再开启 AI 研判')).toBeInTheDocument();
     expect(useCleanup.getState().candidatesLoaded).toBe(false);
 
     await useCleanup.getState().scanOnlyCandidates();
@@ -117,23 +175,23 @@ describe('AI 研判', () => {
     await user.click(screen.getByTestId('ai-scan-candidates'));
     await waitFor(
       () => {
-        expect(screen.getByTestId('ai-analyze-button')).toBeEnabled();
+        expect(screen.getByTestId('cleanup-ai-analyze-all')).toBeEnabled();
       },
       { timeout: 3_000 },
     );
 
-    await user.click(screen.getByTestId('ai-analyze-button'));
+    await user.click(screen.getByTestId('cleanup-ai-analyze-all'));
 
     await waitFor(() => {
       expect(screen.getAllByText('建议清理').length).toBeGreaterThan(0);
     });
-    expect(screen.getByTestId('ai-bulk-select')).toBeInTheDocument();
+    expect(screen.getByTestId('cleanup-ai-select')).toBeInTheDocument();
   });
 
   it('可以标记不处理并在不处理清单中恢复', async () => {
     const user = userEvent.setup();
     useLlm.getState().updateConfig({ apiKey: 'sk-test' });
-    renderWithAntd(<AiReviewPage />);
+    renderWithAntd(<CleanupPage />);
 
     const scanButton = await screen.findByTestId('ai-scan-candidates');
     await user.click(scanButton);
@@ -154,7 +212,7 @@ describe('AI 研判', () => {
 
     await useCleanup.getState().scanOnlyCandidates();
     await waitFor(() => {
-      expect(screen.getByTestId('ai-analyze-button')).toBeEnabled();
+      expect(screen.getByTestId('cleanup-ai-analyze-all')).toBeEnabled();
     });
     expect(screen.queryByTestId('candidate-row-demo-cand-1')).not.toBeInTheDocument();
 
@@ -171,18 +229,18 @@ describe('AI 研判', () => {
   it('可以在目录树中下钻并单独研判节点', async () => {
     const user = userEvent.setup();
     useLlm.getState().updateConfig({ apiKey: 'sk-tree-test' });
-    renderWithAntd(<AiReviewPage />);
+    renderWithAntd(<CleanupPage />);
 
     const scanButton = await screen.findByTestId('ai-scan-candidates');
     await user.click(scanButton);
     await waitFor(
       () => {
-        expect(screen.getByTestId('tree-root-demo-cand-8')).toBeInTheDocument();
+        expect(screen.getByTestId('candidate-row-demo-cand-8')).toBeInTheDocument();
       },
       { timeout: 3_000 },
     );
 
-    await user.click(screen.getByTestId('tree-open-demo-cand-8'));
+    await user.click(screen.getByTestId('candidate-expand-demo-cand-8'));
     expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('tree-node-demo-tree-hf')).toBeInTheDocument();

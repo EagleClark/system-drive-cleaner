@@ -35,7 +35,7 @@ export default function AboutPage() {
         actions={
           <div className="about-links">
             <span className="settings-version">
-              v{appInfo?.version ?? '0.9.0'}
+              v{appInfo?.version ?? '0.10.0'}
             </span>
             <Button
               type="primary"
@@ -68,7 +68,7 @@ export default function AboutPage() {
               清理记录保存在本机 <code>%LOCALAPPDATA%\DriveTidy</code>，最多保留 100 条。
             </li>
             <li>
-              AI 研判只发送候选项目的元数据；路径中的用户名会替换为{' '}
+              AI 研判只发送清理建议项与候选项目的元数据；路径中的用户名会替换为{' '}
               <code>%USERPROFILE%</code>，不会读取或上传文件内容。
             </li>
             <li>目录树按批次研判直接子项，模型只会收到当前批次的元数据。</li>

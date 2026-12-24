@@ -3,6 +3,7 @@ import type { AiVerdictValue, HistoryEntry } from './types';
 export const HISTORY_SOURCE_LABELS: Record<HistoryEntry['source'], string> = {
   rules: '清理建议',
   ai: 'AI 研判',
+  mixed: '合并清理',
 };
 
 export const HISTORY_MODE_LABELS: Record<HistoryEntry['mode'], string> = {

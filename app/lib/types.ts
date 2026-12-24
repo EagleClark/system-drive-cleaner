@@ -121,7 +121,7 @@ export interface CleanResult {
 export interface HistoryEntry {
   id: number;
   timestamp: number;
-  source: 'rules' | 'ai';
+  source: 'rules' | 'ai' | 'mixed';
   mode: 'permanent' | 'recycle' | 'empty_recycle_bin' | 'mixed' | 'none';
   bytes: number;
   itemCount: number;

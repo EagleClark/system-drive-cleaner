@@ -11,7 +11,6 @@ import {
   MoonOutlined,
   SettingOutlined,
   SunOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { NAV_GROUPS } from '../lib/constant';
 import { useCleanup } from '../lib/store/cleanup';
@@ -21,7 +20,6 @@ import { AppLink } from '../components/AppLink';
 const NAV_ICONS: Record<string, React.ReactNode> = {
   '/': <DashboardOutlined />,
   '/cleanup': <DeleteOutlined />,
-  '/ai-review': <ThunderboltOutlined />,
   '/history': <HistoryOutlined />,
   '/settings': <SettingOutlined />,
   '/about': <InfoCircleOutlined />,
@@ -30,7 +28,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
 export default function Aside() {
   const pathname = usePathname();
   const { switchTheme, theme } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.9.0');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.10.0');
 
   return (
     <div className="app-sidebar">

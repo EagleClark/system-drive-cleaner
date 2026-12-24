@@ -2,6 +2,7 @@ import type { AiCandidate, AiVerdict, ScanReport } from './types';
 
 const SCAN_CACHE_KEY = 'drivetidy-scan-cache-v1';
 const CANDIDATE_CACHE_KEY = 'drivetidy-candidate-cache-v1';
+const RULE_VERDICTS_KEY = 'drivetidy-rule-verdicts-v1';
 const AUTO_SCAN_KEY = 'drivetidy-auto-scan-attempt-v1';
 const CACHE_VERSION = 1;
 
@@ -18,6 +19,14 @@ interface CachedCandidatePayload {
   sessionId: string;
   savedAt: number;
   candidates: AiCandidate[];
+  verdicts: Record<string, AiVerdict>;
+}
+
+interface CachedRuleVerdictsPayload {
+  version: number;
+  appVersion: string;
+  sessionId: string;
+  savedAt: number;
   verdicts: Record<string, AiVerdict>;
 }
 
@@ -147,6 +156,58 @@ export function writeCandidateCache(
   }
 }
 
+export function readRuleVerdicts(
+  appVersion: string,
+  sessionId: string,
+): Record<string, AiVerdict> {
+  if (typeof window === 'undefined' || !sessionId) {
+    return {};
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(RULE_VERDICTS_KEY);
+    if (!raw) {
+      return {};
+    }
+    const payload = JSON.parse(raw) as Partial<CachedRuleVerdictsPayload>;
+    if (
+      payload.version !== CACHE_VERSION ||
+      payload.sessionId !== sessionId ||
+      payload.appVersion !== appVersion ||
+      !payload.verdicts ||
+      typeof payload.verdicts !== 'object'
+    ) {
+      return {};
+    }
+    return payload.verdicts;
+  } catch {
+    return {};
+  }
+}
+
+export function writeRuleVerdicts(
+  verdicts: Record<string, AiVerdict>,
+  appVersion: string,
+  sessionId: string,
+) {
+  if (typeof window === 'undefined' || !sessionId) {
+    return;
+  }
+
+  try {
+    const payload: CachedRuleVerdictsPayload = {
+      version: CACHE_VERSION,
+      appVersion,
+      sessionId,
+      savedAt: Date.now(),
+      verdicts,
+    };
+    window.sessionStorage.setItem(RULE_VERDICTS_KEY, JSON.stringify(payload));
+  } catch {
+    // 规则 AI 研判结果缓存失败不影响当前页面。
+  }
+}
+
 export function clearScanCaches() {
   if (typeof window === 'undefined') {
     return;
@@ -155,6 +216,7 @@ export function clearScanCaches() {
   try {
     window.localStorage.removeItem(SCAN_CACHE_KEY);
     window.sessionStorage.removeItem(CANDIDATE_CACHE_KEY);
+    window.sessionStorage.removeItem(RULE_VERDICTS_KEY);
     window.sessionStorage.removeItem(AUTO_SCAN_KEY);
   } catch {
     // 忽略本地存储不可用的情况。

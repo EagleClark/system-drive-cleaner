@@ -1,15 +1,18 @@
 'use client';
 
 import {
+  ExperimentOutlined,
   FolderOpenOutlined,
   InfoCircleOutlined,
+  LoadingOutlined,
   LockOutlined,
   RightOutlined,
 } from '@ant-design/icons';
-import { App, Checkbox, Tooltip } from 'antd';
+import { App, Button, Checkbox, Tooltip } from 'antd';
 import { apiRevealPath } from '../../lib/api/cleaner';
 import { formatBytes, formatCount, getErrorMessage } from '../../lib/format';
-import type { CleanupItem } from '../../lib/types';
+import { AI_RISK_LABELS, AI_VERDICT_META } from '../../lib/labels';
+import type { AiVerdict, CleanupItem } from '../../lib/types';
 
 export function CleanupRow({
   item,
@@ -17,12 +20,20 @@ export function CleanupRow({
   disabled,
   isAdmin,
   onToggle,
+  verdict,
+  onAnalyze,
+  analyzing = false,
+  aiDisabled = false,
 }: {
   item: CleanupItem;
   checked: boolean;
   disabled: boolean;
   isAdmin: boolean;
   onToggle: (ruleId: string) => void;
+  verdict?: AiVerdict;
+  onAnalyze?: (ruleId: string) => void;
+  analyzing?: boolean;
+  aiDisabled?: boolean;
 }) {
   const { message } = App.useApp();
   const needsAdmin = item.requiresAdmin && !isAdmin;
@@ -88,6 +99,32 @@ export function CleanupRow({
         </div>
 
         <p className="rule-description">{item.description}</p>
+
+        <div className="rule-ai-line">
+          <Button
+            size="small"
+            className="rule-ai-button"
+            icon={analyzing ? <LoadingOutlined spin /> : <ExperimentOutlined />}
+            disabled={!onAnalyze || aiDisabled || analyzing}
+            onClick={() => onAnalyze?.(item.ruleId)}
+            data-testid={`rule-ai-${item.ruleId}`}
+          >
+            AI 研判
+          </Button>
+          {verdict ? (
+            <span
+              className={`rule-ai-verdict verdict-${verdict.verdict}`}
+              data-testid={`rule-verdict-${item.ruleId}`}
+            >
+              {AI_VERDICT_META[verdict.verdict].label}
+              <small>{Math.round(verdict.confidence * 100)}%</small>
+              <span>{AI_RISK_LABELS[verdict.risk]}</span>
+            </span>
+          ) : (
+            <span className="rule-ai-pending">尚未研判</span>
+          )}
+        </div>
+        {verdict ? <p className="rule-ai-reason">{verdict.reason}</p> : null}
 
         <details className="rule-details">
           <summary>

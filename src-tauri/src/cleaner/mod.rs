@@ -13,7 +13,7 @@ use scan_job::{ScanManager, ScanMode};
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use types::{
-  AiTreeChildren, AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig,
+  AiCandidate, AiTreeChildren, AiVerdict, AppInfo, CleanResult, DriveInfo, HistoryEntry, LlmConfig,
   ScanStateSnapshot,
 };
 
@@ -36,6 +36,27 @@ fn record_history(source: &str, result: &mut CleanResult) {
       .messages
       .push(format!("清理已完成，但清理记录保存失败：{error}")),
   }
+}
+
+fn merge_clean_results(results: Vec<CleanResult>) -> CleanResult {
+  let mut merged = CleanResult {
+    bytes: 0,
+    file_count: 0,
+    failed_count: 0,
+    messages: Vec::new(),
+    items: Vec::new(),
+    history_id: 0,
+  };
+
+  for mut result in results {
+    merged.bytes = merged.bytes.saturating_add(result.bytes);
+    merged.file_count = merged.file_count.saturating_add(result.file_count);
+    merged.failed_count = merged.failed_count.saturating_add(result.failed_count);
+    merged.messages.append(&mut result.messages);
+    merged.items.append(&mut result.items);
+  }
+
+  merged
 }
 
 #[tauri::command]
@@ -114,6 +135,67 @@ pub async fn clean_candidates(
 }
 
 #[tauri::command]
+pub async fn clean_items(
+  app: AppHandle,
+  manager: State<'_, ScanManager>,
+  rule_ids: Vec<String>,
+  candidate_ids: Vec<String>,
+  permanent: bool,
+) -> Result<CleanResult, String> {
+  if rule_ids.is_empty() && candidate_ids.is_empty() {
+    return Err("请先选择要清理的项目。".into());
+  }
+
+  let task_app = app.clone();
+  let manager = manager.inner().clone();
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let store = task_app.state::<CandidateStore>();
+    let rule_result = if rule_ids.is_empty() {
+      None
+    } else {
+      Some(clean::clean_rules(&rule_ids, permanent)?)
+    };
+    let candidate_result = if candidate_ids.is_empty() {
+      None
+    } else {
+      Some(candidates::clean_candidates(
+        &store,
+        &candidate_ids,
+        permanent,
+      )?)
+    };
+
+    let source = match (rule_result.is_some(), candidate_result.is_some()) {
+      (true, true) => "mixed",
+      (true, false) => "rules",
+      (false, true) => "ai",
+      (false, false) => "none",
+    };
+    let mut results = Vec::new();
+    if let Some(result) = &rule_result {
+      results.push(result.clone());
+    }
+    if let Some(result) = &candidate_result {
+      results.push(result.clone());
+    }
+    let mut merged = merge_clean_results(results);
+    record_history(source, &mut merged);
+
+    if let Some(result) = rule_result {
+      manager.apply_rule_clean_result(&result);
+    }
+    if !candidate_ids.is_empty() {
+      manager.remove_candidates(&candidate_ids);
+    }
+
+    Ok::<CleanResult, String>(merged)
+  })
+  .await
+  .map_err(|error| format!("清理任务失败：{error}"))?
+}
+
+#[tauri::command]
 pub async fn llm_analyze(
   app: AppHandle,
   config: LlmConfig,
@@ -124,6 +206,14 @@ pub async fn llm_analyze(
     candidates::candidate_ids(&store, &candidate_ids)?
   };
 
+  llm::analyze(&config, &candidates).await
+}
+
+#[tauri::command]
+pub async fn llm_analyze_items(
+  config: LlmConfig,
+  candidates: Vec<AiCandidate>,
+) -> Result<Vec<AiVerdict>, String> {
   llm::analyze(&config, &candidates).await
 }
 
@@ -201,5 +291,36 @@ mod tests {
       mode: "recycle".into(),
     });
     assert_eq!(history_mode(&result), "mixed");
+  }
+
+  #[test]
+  fn merge_clean_results_keeps_items_totals_and_messages() {
+    let result = |id: &str, bytes: u64, mode: &str| CleanResult {
+      bytes,
+      file_count: bytes / 2,
+      failed_count: 1,
+      messages: vec![format!("{id}-message")],
+      items: vec![types::CleanedItemResult {
+        id: id.into(),
+        title: id.into(),
+        bytes,
+        file_count: bytes / 2,
+        failed_count: 1,
+        mode: mode.into(),
+      }],
+      history_id: 0,
+    };
+
+    let merged = merge_clean_results(vec![
+      result("rule", 100, "permanent"),
+      result("candidate", 50, "recycle"),
+    ]);
+
+    assert_eq!(merged.bytes, 150);
+    assert_eq!(merged.file_count, 75);
+    assert_eq!(merged.failed_count, 2);
+    assert_eq!(merged.messages, vec!["rule-message", "candidate-message"]);
+    assert_eq!(merged.items.len(), 2);
+    assert_eq!(merged.history_id, 0);
   }
 }

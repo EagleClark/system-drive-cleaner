@@ -81,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.9.0',
+  version: '0.10.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -362,6 +362,48 @@ const DEMO_TREE_CHILDREN: Record<string, AiCandidate[]> = {
 };
 
 const DEMO_VERDICTS: Record<string, Omit<AiVerdict, 'id'>> = {
+  'user-temp': {
+    verdict: 'delete',
+    confidence: 0.87,
+    reason: '用户临时文件通常可重新生成，清理后不影响已保存内容。',
+    risk: 'low',
+  },
+  'chrome-cache': {
+    verdict: 'delete',
+    confidence: 0.91,
+    reason: 'Chrome 缓存可重新下载，不会删除书签与浏览历史。',
+    risk: 'low',
+  },
+  'edge-cache': {
+    verdict: 'delete',
+    confidence: 0.9,
+    reason: 'Edge 缓存可重新下载，不会删除收藏夹与历史记录。',
+    risk: 'low',
+  },
+  'directx-cache': {
+    verdict: 'delete',
+    confidence: 0.86,
+    reason: 'DirectX 着色器缓存可重新生成，首次启动游戏会稍慢。',
+    risk: 'low',
+  },
+  'npm-cache': {
+    verdict: 'delete',
+    confidence: 0.84,
+    reason: 'npm 下载缓存可重新获取，不影响已安装的依赖。',
+    risk: 'low',
+  },
+  'windows-update-cache': {
+    verdict: 'review',
+    confidence: 0.63,
+    reason: '更新缓存通常可清理，但可能影响后续更新的下载与安装。',
+    risk: 'medium',
+  },
+  'windows-old': {
+    verdict: 'keep',
+    confidence: 0.72,
+    reason: 'Windows.old 用于回退旧版本，确认不再需要后再通过系统设置清理。',
+    risk: 'high',
+  },
   'demo-cand-1': {
     verdict: 'delete',
     confidence: 0.78,
@@ -584,24 +626,27 @@ export function demoTreeChildren(parentId: string): AiTreeChildren {
   };
 }
 
+export function demoVerdictsForAny(ids: string[]): AiVerdict[] {
+  return ids.map((id) => {
+    const verdict = DEMO_VERDICTS[id] ?? {
+      verdict: 'review' as const,
+      confidence: 0.5,
+      reason: '演示模式没有对应结果，请在实际桌面端配置模型后重试。',
+      risk: 'medium' as const,
+    };
+    return { id, ...verdict };
+  });
+}
+
 export function demoVerdicts(candidateIds: string[]): AiVerdict[] {
   const candidates = demoAllCandidates();
-
-  return candidateIds
-    .filter((id) => candidates.some((candidate) => candidate.id === id))
-    .map((id) => {
-      const verdict = DEMO_VERDICTS[id] ?? {
-        verdict: 'review' as const,
-        confidence: 0.5,
-        reason: '演示模式没有对应结果，请在实际桌面端配置模型后重试。',
-        risk: 'medium' as const,
-      };
-      return { id, ...verdict };
-    });
+  return demoVerdictsForAny(
+    candidateIds.filter((id) => candidates.some((candidate) => candidate.id === id)),
+  );
 }
 
 function appendDemoHistory(
-  source: 'rules' | 'ai',
+  source: HistoryEntry['source'],
   result: Omit<CleanResult, 'historyId'>,
 ): number {
   const now = Date.now();
@@ -622,7 +667,10 @@ function appendDemoHistory(
   return now;
 }
 
-export function demoCleanRules(ruleIds: string[], permanent: boolean): CleanResult {
+function cleanDemoRulesResult(
+  ruleIds: string[],
+  permanent: boolean,
+): Omit<CleanResult, 'historyId'> {
   const items: CleanedItemResult[] = [];
 
   for (const id of ruleIds) {
@@ -644,18 +692,24 @@ export function demoCleanRules(ruleIds: string[], permanent: boolean): CleanResu
     });
   }
 
-  const result = {
+  return {
     bytes: items.reduce((sum, item) => sum + item.bytes, 0),
     fileCount: items.reduce((sum, item) => sum + item.fileCount, 0),
     failedCount: 0,
     messages: items.length === 0 ? ['当前没有可清理的项目。'] : [],
     items,
   };
+}
 
+export function demoCleanRules(ruleIds: string[], permanent: boolean): CleanResult {
+  const result = cleanDemoRulesResult(ruleIds, permanent);
   return { ...result, historyId: appendDemoHistory('rules', result) };
 }
 
-export function demoCleanCandidates(candidateIds: string[], permanent: boolean): CleanResult {
+function cleanDemoCandidatesResult(
+  candidateIds: string[],
+  permanent: boolean,
+): Omit<CleanResult, 'historyId'> {
   const candidates = demoAllCandidates();
   const items: CleanedItemResult[] = [];
 
@@ -675,15 +729,56 @@ export function demoCleanCandidates(candidateIds: string[], permanent: boolean):
     });
   }
 
-  const result = {
+  return {
     bytes: items.reduce((sum, item) => sum + item.bytes, 0),
     fileCount: items.reduce((sum, item) => sum + item.fileCount, 0),
     failedCount: 0,
     messages: items.length === 0 ? ['当前没有可清理的项目。'] : [],
     items,
   };
+}
 
+export function demoCleanCandidates(
+  candidateIds: string[],
+  permanent: boolean,
+): CleanResult {
+  const result = cleanDemoCandidatesResult(candidateIds, permanent);
   return { ...result, historyId: appendDemoHistory('ai', result) };
+}
+
+export function demoCleanItems(
+  ruleIds: string[],
+  candidateIds: string[],
+  permanent: boolean,
+): CleanResult {
+  const ruleResult = ruleIds.length
+    ? cleanDemoRulesResult(ruleIds, permanent)
+    : null;
+  const candidateResult = candidateIds.length
+    ? cleanDemoCandidatesResult(candidateIds, permanent)
+    : null;
+  const results = [ruleResult, candidateResult].filter(
+    (result): result is Omit<CleanResult, 'historyId'> => Boolean(result),
+  );
+  const items = results.flatMap((result) => result.items);
+  const result = {
+    bytes: results.reduce((sum, item) => sum + item.bytes, 0),
+    fileCount: results.reduce((sum, item) => sum + item.fileCount, 0),
+    failedCount: results.reduce((sum, item) => sum + item.failedCount, 0),
+    messages:
+      items.length === 0
+        ? ['当前没有可清理的项目。']
+        : results.flatMap((item) => item.messages),
+    items,
+  };
+  const source =
+    ruleResult && candidateResult
+      ? 'mixed'
+      : ruleResult
+        ? 'rules'
+        : 'ai';
+
+  return { ...result, historyId: appendDemoHistory(source, result) };
 }
 
 export function demoHistory(): HistoryEntry[] {

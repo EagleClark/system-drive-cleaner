@@ -1,12 +1,15 @@
 'use client';
 
 import {
+  ApartmentOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
   EyeInvisibleOutlined,
+  ExperimentOutlined,
   FileOutlined,
   FolderOutlined,
   FolderOpenOutlined,
+  LoadingOutlined,
   QuestionCircleOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
@@ -36,6 +39,10 @@ export function CandidateRow({
   disabled,
   onToggle,
   onIgnore,
+  onAnalyze,
+  onExpand,
+  analyzing = false,
+  aiDisabled = false,
 }: {
   candidate: AiCandidate;
   verdict?: AiVerdict;
@@ -43,6 +50,10 @@ export function CandidateRow({
   disabled: boolean;
   onToggle: (candidateId: string) => void;
   onIgnore: (candidateId: string) => void;
+  onAnalyze?: (candidateId: string) => void;
+  onExpand?: (candidateId: string) => void;
+  analyzing?: boolean;
+  aiDisabled?: boolean;
 }) {
   const { message } = App.useApp();
   const verdictKey = verdict?.verdict ?? 'none';
@@ -96,6 +107,28 @@ export function CandidateRow({
           <span>{formatCount(candidate.fileCount)} 个文件</span>
         </div>
         <div className="candidate-actions">
+          <button
+            type="button"
+            className="candidate-ai-button"
+            disabled={!onAnalyze || aiDisabled || analyzing}
+            onClick={() => onAnalyze?.(candidate.id)}
+            data-testid={`candidate-analyze-${candidate.id}`}
+          >
+            {analyzing ? <LoadingOutlined spin /> : <ExperimentOutlined />}
+            AI 研判
+          </button>
+          {onExpand ? (
+            <button
+              type="button"
+              className="candidate-expand-button"
+              disabled={disabled}
+              onClick={() => onExpand(candidate.id)}
+              data-testid={`candidate-expand-${candidate.id}`}
+            >
+              <ApartmentOutlined />
+              展开目录
+            </button>
+          ) : null}
           <button
             type="button"
             className="candidate-open-button"

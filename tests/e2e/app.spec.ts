@@ -49,12 +49,6 @@ test.describe('导航、主题与布局', () => {
       page.getByRole('heading', { name: /清理建议/, level: 1 }),
     ).toBeVisible();
 
-    await page.getByTestId('nav-/ai-review').click();
-    await expect(page).toHaveURL(/\/ai-review$/);
-    await expect(
-      page.getByRole('heading', { name: 'AI 研判', level: 1 }),
-    ).toBeVisible();
-
     await page.getByTestId('nav-/history').click();
     await expect(page).toHaveURL(/\/history$/);
     await expect(page.getByTestId('history-list')).toBeVisible();
@@ -145,7 +139,17 @@ test.describe('导航、主题与布局', () => {
   test('旧的扫描清单地址会转到清理建议页', async ({ page }) => {
     await page.goto('/scan');
     await expect(page).toHaveURL(/\/cleanup$/);
-    await expect(page.getByTestId('workspace-tab-cleanup')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: '清理建议', level: 1 }),
+    ).toBeVisible();
+  });
+
+  test('旧的 AI 研判地址会转到清理建议页', async ({ page }) => {
+    await page.goto('/ai-review');
+    await expect(page).toHaveURL(/\/cleanup$/);
+    await expect(
+      page.getByRole('heading', { name: '清理建议', level: 1 }),
+    ).toBeVisible();
   });
 });
 
@@ -221,7 +225,7 @@ test.describe('扫描任务', () => {
     await expect(page.getByText(/上次扫描已停止/)).toBeVisible();
   });
 
-  test('重新扫描在清理建议页显示进度，完成后可切到 AI 研判', async ({ page }) => {
+  test('重新扫描完成后同页显示清理建议与 AI 入口', async ({ page }) => {
     await page.goto('/');
     await waitForScan(page);
 
@@ -237,11 +241,7 @@ test.describe('扫描任务', () => {
     });
     await expect(page.getByTestId('scan-progress-panel')).toBeHidden();
 
-    await page.getByTestId('workspace-tab-ai-review').click();
-    await expect(page).toHaveURL(/\/ai-review$/);
-    await expect(page.getByTestId('workspace-tab-cleanup')).toBeVisible();
-    await page.getByTestId('workspace-tab-cleanup').click();
-    await expect(page).toHaveURL(/\/cleanup$/);
+    await expect(page.getByTestId('model-chip')).toBeVisible();
   });
 });
 
@@ -360,17 +360,17 @@ test.describe('AI 研判', () => {
         }),
       );
     });
-    await page.goto('/ai-review');
+    await page.goto('/cleanup');
     await waitForScan(page);
 
     const scanButton = page.getByTestId('ai-scan-candidates');
     if ((await scanButton.count()) > 0) {
       await scanButton.click();
     }
-    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible({
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible({
       timeout: 20_000,
     });
-    await page.getByTestId('tree-open-demo-cand-8').click();
+    await page.getByTestId('candidate-expand-demo-cand-8').click();
     await expect(page.getByTestId('tree-review')).toBeVisible();
     await expect(page.getByTestId('tree-node-demo-tree-hf')).toBeVisible();
 
@@ -437,29 +437,29 @@ test.describe('AI 研判', () => {
     await expect(page.getByText(/连接成功/)).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('llm-save-settings').click();
 
-    await page.getByTestId('nav-/ai-review').click();
+    await page.getByTestId('nav-/cleanup').click();
     await expect(page.getByTestId('ai-scan-candidates')).toBeVisible();
     await page.getByTestId('ai-scan-candidates').click();
-    await expect(page.getByTestId('ai-analyze-button')).toBeEnabled({
+    await expect(page.getByTestId('cleanup-ai-analyze-all')).toBeEnabled({
       timeout: 20_000,
     });
 
-    await page.getByTestId('ai-analyze-button').click();
+    await page.getByTestId('cleanup-ai-analyze-all').click();
     await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('ai-bulk-select')).toBeVisible();
+    await expect(page.getByTestId('cleanup-ai-select')).toBeVisible();
 
-    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible();
-    await page.getByTestId('tree-root-ignore-demo-cand-8').click();
-    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeHidden();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
+    await page.getByTestId('candidate-ignore-demo-cand-8').click();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeHidden();
     await page.getByTestId('ai-open-ignored').click();
     await expect(page.getByTestId('ignored-modal')).toBeVisible();
     await page.getByTestId('ignored-restore-demo-cand-8').click();
     await page.getByTestId('ignored-close').click();
     await expect(page.getByTestId('ignored-modal')).toBeHidden();
-    await expect(page.getByTestId('tree-root-demo-cand-8')).toBeVisible();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
 
-    await page.getByTestId('ai-bulk-select').click();
-    await page.getByTestId('ai-open-confirm').click();
+    await page.getByTestId('cleanup-ai-select').click();
+    await page.getByTestId('open-confirm').click();
     await expect(page.getByTestId('confirm-ack')).toBeVisible();
     await expect(page.getByTestId('confirm-clean')).toBeDisabled();
     await page.getByTestId('confirm-ack').click();

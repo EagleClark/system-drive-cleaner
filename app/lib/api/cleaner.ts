@@ -4,11 +4,13 @@ import {
   DEMO_DRIVE,
   DEMO_MODELS,
   demoCleanCandidates,
+  demoCleanItems,
   demoCleanRules,
   demoClearHistory,
   demoHistory,
   demoTreeChildren,
   demoVerdicts,
+  demoVerdictsForAny,
 } from '../demo/demoData';
 import {
   demoCancelScan,
@@ -16,6 +18,7 @@ import {
   demoStartScan,
 } from '../demo/demoScan';
 import type {
+  AiCandidate,
   AiTreeChildren,
   AiVerdict,
   AppInfo,
@@ -94,6 +97,21 @@ export async function apiCleanCandidates(
   return demoCleanCandidates(candidateIds, permanent);
 }
 
+export async function apiCleanItems(
+  ruleIds: string[],
+  candidateIds: string[],
+  permanent: boolean,
+): Promise<CleanResult> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<CleanResult>('clean_items', {
+      ruleIds,
+      candidateIds,
+      permanent,
+    });
+  }
+  return demoCleanItems(ruleIds, candidateIds, permanent);
+}
+
 export async function apiLlmAnalyze(
   config: LlmConfig,
   candidateIds: string[],
@@ -105,6 +123,19 @@ export async function apiLlmAnalyze(
     });
   }
   return demoVerdicts(candidateIds);
+}
+
+export async function apiLlmAnalyzeItems(
+  config: LlmConfig,
+  candidates: AiCandidate[],
+): Promise<AiVerdict[]> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<AiVerdict[]>('llm_analyze_items', {
+      config,
+      candidates,
+    });
+  }
+  return demoVerdictsForAny(candidates.map((candidate) => candidate.id));
 }
 
 export async function apiLlmTest(config: LlmConfig): Promise<string> {
