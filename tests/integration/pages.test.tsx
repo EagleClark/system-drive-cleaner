@@ -7,7 +7,6 @@ import CleanupPage from '@/app/cleanup/page';
 import HistoryPage from '@/app/history/page';
 import DashboardPage from '@/app/page';
 import SettingsPage from '@/app/settings/page';
-import ScanPage from '@/app/scan/page';
 import { useLlm } from '@/app/lib/store/llm';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
@@ -274,36 +273,44 @@ describe('清理记录与设置', () => {
   });
 });
 
-describe('扫描清单', () => {
-  it('未开启 AI 研判时只展示清理建议，开启后可展开 AI 候选阶段', async () => {
-    const user = userEvent.setup();
-    renderWithAntd(<ScanPage />);
-
-    expect(screen.getByTestId('scan-checklist')).toBeInTheDocument();
-    expect(screen.getByTestId('scan-item-user-temp')).toHaveAttribute(
-      'data-status',
-      'done',
-    );
-    expect(screen.queryByTestId('scan-item-ai-candidates')).not.toBeInTheDocument();
-    expect(screen.getByTestId('scan-page')).toHaveTextContent('AI 研判未开启');
-    expect(screen.getByTestId('scan-page')).toHaveTextContent('逐项扫描清单');
-    expect(screen.getByTestId('scan-source')).toHaveTextContent('演示数据');
-
-    useLlm.getState().updateConfig({ apiKey: 'sk-test' });
+describe('扫描与清理建议', () => {
+  it('扫描过程中显示逐项进度，完成后显示清理建议', async () => {
+    const running = useCleanup.getState().scanAll();
     await waitFor(() => {
-      expect(screen.getByTestId('scan-page-candidates')).toBeInTheDocument();
+      expect(useCleanup.getState().scanning).toBe(true);
     });
+    renderWithAntd(<CleanupPage />);
 
-    await user.click(screen.getByTestId('scan-page-start'));
+    expect(screen.getByTestId('scan-progress-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('scan-checklist')).toBeInTheDocument();
+    expect(screen.getByTestId('scan-source')).toHaveTextContent('演示数据');
+    expect(screen.queryByTestId('selection-dock')).not.toBeInTheDocument();
+
     await waitFor(
       () => {
-        expect(screen.getByTestId('scan-item-ai-candidates')).toHaveAttribute(
-          'data-status',
-          'done',
-        );
+        expect(screen.getByTestId('selection-dock')).toBeInTheDocument();
+        expect(
+          screen.queryByTestId('scan-progress-panel'),
+        ).not.toBeInTheDocument();
       },
-      { timeout: 3_000 },
+      { timeout: 5_000 },
     );
+    await running;
+  });
+
+  it('开启 AI 研判后，扫描进度包含 AI 候选阶段', async () => {
+    useLlm.getState().updateConfig({ apiKey: 'sk-test' });
+    const running = useCleanup.getState().scanAll();
+    await waitFor(() => {
+      expect(useCleanup.getState().scanning).toBe(true);
+    });
+    renderWithAntd(<CleanupPage />);
+
+    expect(screen.getByTestId('scan-item-ai-candidates')).toBeInTheDocument();
+    expect(screen.getByTestId('scan-progress-panel')).toHaveTextContent(
+      '同时查找 AI 候选',
+    );
+    await running;
   });
 
   it('前端状态重置后可以重新接入仍在运行的 Rust 任务', async () => {

@@ -9,8 +9,8 @@ export const ROUTER_MAP: Record<string, RouteMeta> = {
     subtitle: 'C 盘容量与本次扫描结果',
   },
   '/scan': {
-    title: '扫描清单',
-    subtitle: '后台扫描任务与逐项进度',
+    title: '清理建议',
+    subtitle: '正在打开扫描进度与清理建议',
   },
   '/cleanup': {
     title: '清理建议',
@@ -51,7 +51,6 @@ export const NAV_GROUPS: NavGroup[] = [
     title: '清理',
     items: [
       { href: '/', label: '空间概览' },
-      { href: '/scan', label: '扫描清单' },
       { href: '/cleanup', label: '清理建议' },
       { href: '/ai-review', label: 'AI 研判' },
     ],

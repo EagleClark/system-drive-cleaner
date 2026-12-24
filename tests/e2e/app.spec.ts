@@ -114,11 +114,13 @@ test.describe('导航、主题与布局', () => {
     expect(narrowOverflow.content).toBeLessThanOrEqual(1);
   });
 
-  test('扫描清单在默认宽度没有横向溢出', async ({ page }) => {
+  test('清理页里的扫描进度在默认宽度没有横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 1180, height: 780 });
-    await page.goto('/scan');
-    await waitForScan(page);
+    await page.goto('/cleanup?autostart=1');
 
+    await expect(page.getByTestId('scan-progress-panel')).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByTestId('scan-checklist')).toBeVisible();
     const overflow = await page.evaluate(() => {
       const content = document.querySelector('.app-content') as HTMLElement | null;
@@ -129,6 +131,12 @@ test.describe('导航、主题与布局', () => {
     });
     expect(overflow.document).toBeLessThanOrEqual(0);
     expect(overflow.content).toBeLessThanOrEqual(1);
+  });
+
+  test('旧的扫描清单地址会转到清理建议页', async ({ page }) => {
+    await page.goto('/scan');
+    await expect(page).toHaveURL(/\/cleanup$/);
+    await expect(page.getByTestId('workspace-tab-cleanup')).toBeVisible();
   });
 });
 
@@ -188,59 +196,43 @@ test.describe('清理流程', () => {
 });
 
 test.describe('扫描任务', () => {
-  test('逐项清单展示状态，任务可停止', async ({ page }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem(
-        'drivetidy-llm',
-        JSON.stringify({
-          config: {
-            endpoint: 'https://api.deepseek.com/v1',
-            model: 'deepseek-chat',
-            apiKey: 'sk-e2e-demo',
-            proxy: '',
-          },
-          enabled: true,
-        }),
-      );
+  test('扫描过程中显示实时进度，任务可停止', async ({ page }) => {
+    await page.goto('/cleanup?autostart=1');
+    await expect(page.getByTestId('scan-progress-panel')).toBeVisible({
+      timeout: 20_000,
     });
-    await page.goto('/scan');
-    await waitForScan(page);
-
+    await expect(page.getByTestId('scan-source')).toContainText('演示数据');
     await expect(page.getByTestId('scan-checklist')).toBeVisible();
-    await expect(page.getByTestId('scan-job-status')).toContainText('扫描已完成');
-    await expect(page.getByTestId('scan-item-user-temp')).toHaveAttribute(
-      'data-status',
-      'done',
-    );
-    await expect(page.getByTestId('scan-item-ai-candidates')).toHaveAttribute(
-      'data-status',
-      'done',
-    );
+    await expect(page.getByTestId('scan-item-user-temp')).toBeVisible();
 
-    await page.getByTestId('scan-page-start').click();
-    await expect(page.getByTestId('scan-page-stop')).toBeVisible();
     await page.getByTestId('scan-page-stop').click();
-    await expect(page.getByTestId('scan-job-status')).toContainText(
-      '已停止扫描',
-      { timeout: 20_000 },
-    );
-    await waitForScan(page);
+    await expect(page.getByTestId('scan-progress-panel')).toBeHidden({
+      timeout: 20_000,
+    });
+    await expect(page.getByText(/上次扫描已停止/)).toBeVisible();
   });
 
-  test('重新扫描进入扫描清单，完成后自动进入清理建议', async ({ page }) => {
+  test('重新扫描在清理建议页显示进度，完成后可切到 AI 研判', async ({ page }) => {
     await page.goto('/');
     await waitForScan(page);
 
     await page.getByTestId('scan-button').click();
-    await expect(page).toHaveURL(/\/scan(?:\?autostart=1)?$/);
-    await expect(page.getByTestId('scan-page')).toBeVisible();
-    await expect(page.getByTestId('scan-checklist')).toBeVisible();
-    await expect(page.getByTestId('scan-source')).toContainText('演示数据');
-    await expect(page.getByTestId('scan-auto-forward')).toBeVisible({
+    await expect(page).toHaveURL(/\/cleanup(?:\?autostart=1)?$/);
+    await expect(page.getByTestId('scan-progress-panel')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page).toHaveURL(/\/cleanup$/, { timeout: 20_000 });
-    await expect(page.getByTestId('rule-row-hibernation-file')).toBeVisible();
+    await expect(page.getByTestId('scan-checklist')).toBeVisible();
+    await expect(page.getByTestId('scan-source')).toContainText('演示数据');
+    await expect(page.getByTestId('selection-dock')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId('scan-progress-panel')).toBeHidden();
+
+    await page.getByTestId('workspace-tab-ai-review').click();
+    await expect(page).toHaveURL(/\/ai-review$/);
+    await expect(page.getByTestId('workspace-tab-cleanup')).toBeVisible();
+    await page.getByTestId('workspace-tab-cleanup').click();
+    await expect(page).toHaveURL(/\/cleanup$/);
   });
 });
 

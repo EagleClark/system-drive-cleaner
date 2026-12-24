@@ -21,8 +21,8 @@ export function ScanStrip() {
         {scanLabel || '正在扫描…'}
         {scanTotal > 0 ? ` ${scanCurrent}/${scanTotal}` : ''}
       </span>
-      <AppLink href="/scan" className="page-scan-link" data-testid="scan-list-link">
-        查看清单
+      <AppLink href="/cleanup" className="page-scan-link" data-testid="scan-list-link">
+        查看进度
       </AppLink>
       <button
         type="button"

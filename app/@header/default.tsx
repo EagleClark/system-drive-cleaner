@@ -37,6 +37,11 @@ export default function Header() {
       return;
     }
 
+    if (pathname === '/cleanup') {
+      void useCleanup.getState().scanAll();
+      return;
+    }
+
     requestScanFlow();
   };
 
@@ -53,9 +58,9 @@ export default function Header() {
       <div className="app-header-actions">
         {scanning ? (
           <AppLink
-            href="/scan"
+            href="/cleanup"
             className="app-header-scan-state"
-            title="查看扫描清单"
+            title="查看扫描进度"
             data-testid="scan-status-link"
           >
             <LoadingOutlined spin />

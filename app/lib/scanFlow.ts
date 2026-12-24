@@ -1,6 +1,6 @@
 import { navigateTo } from './navigation';
 
-export const SCAN_FLOW_PATH = '/scan?autostart=1';
+export const SCAN_FLOW_PATH = '/cleanup?autostart=1';
 
 export function requestScanFlow() {
   navigateTo(SCAN_FLOW_PATH);

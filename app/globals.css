@@ -732,6 +732,45 @@ summary:focus-visible {
   padding-bottom: 4px;
 }
 
+.workspace-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -10px 0 20px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.workspace-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  color: var(--muted);
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.workspace-tab:hover {
+  color: var(--ink);
+}
+
+.workspace-tab .anticon {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.workspace-tab.is-active {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
 .panel {
   padding: 22px 24px;
   background: var(--surface);
@@ -4253,46 +4292,28 @@ summary:focus-visible {
   color: var(--accent);
 }
 
-.scan-auto-forward {
+.scan-issue-banner {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 18px;
-  padding: 14px 16px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  border-radius: 16px;
-}
-
-.scan-auto-forward > .anticon {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--accent);
-  font-size: 18px;
-}
-
-.scan-auto-forward > div {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.scan-auto-forward strong {
-  color: var(--ink);
-  font-size: 12.5px;
-}
-
-.scan-auto-forward span {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
   color: var(--ink-2);
-  font-size: 10.5px;
+  background: var(--caution-soft);
+  border: 1px solid var(--caution-line);
+  border-radius: 12px;
+  font-size: 11px;
   line-height: 1.55;
 }
 
-.scan-auto-forward .action-link {
+.scan-issue-banner > .anticon {
   flex-shrink: 0;
-  margin-top: 2px;
+  color: var(--caution);
+}
+
+.scan-issue-banner > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .scan-checklist {
@@ -4567,13 +4588,8 @@ summary:focus-visible {
     flex-direction: column;
   }
 
-  .scan-auto-forward {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .scan-auto-forward .action-link {
-    margin-top: 4px;
+  .scan-issue-banner {
+    flex-wrap: wrap;
   }
 
   .scan-checklist-head {

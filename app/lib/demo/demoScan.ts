@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { demoCandidates, demoScanReport } from './demoData';
 
-const STEP_MS = 10;
+const STEP_MS = 80;
 
 let state = idleScanState();
 let timer: ReturnType<typeof setTimeout> | null = null;

@@ -1,9 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DeleteOutlined,
+  ExclamationCircleFilled,
   LockOutlined,
+  ReloadOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { Button } from 'antd';
@@ -14,15 +16,16 @@ import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
-import { ScanStrip } from '../components/ScanStrip';
+import { WorkspaceTabs } from '../components/WorkspaceTabs';
 import { CleanupRow } from './components/CleanupRow';
+import { ScanProgressPanel } from './components/ScanProgressPanel';
 import {
   formatBytes,
   formatCount,
 } from '../lib/format';
 import { groupByRisk, RISK_META } from '../lib/rules';
 import { useCleanup } from '../lib/store/cleanup';
-import { requestScanFlow } from '../lib/scanFlow';
+import { consumeScanAutostart } from '../lib/scanFlow';
 import type { CleanResult, CleanTransport } from '../lib/types';
 
 const PAGE_TITLE = (
@@ -36,11 +39,22 @@ const PAGE_TITLE = (
 const PAGE_DESCRIPTION =
   '安全项默认勾选，谨慎项需要你确认，高风险项只给建议。每项都能展开查看理由与路径，清理前还会再确认。';
 
+const SCAN_TITLE = (
+  <>
+    正在扫描 C 盘，
+    <br />
+    清理建议马上出来。
+  </>
+);
+
+const SCAN_DESCRIPTION =
+  '正在逐项检查内置清理规则与 AI 候选；扫描完成后，这个页面会直接显示清理建议。';
+
 export default function CleanupPage() {
   const ready = useCleanup((state) => state.ready);
   const report = useCleanup((state) => state.report);
   const scanning = useCleanup((state) => state.scanning);
-  const scanLabel = useCleanup((state) => state.scanLabel);
+  const scanStatus = useCleanup((state) => state.scanStatus);
   const selectedRuleIds = useCleanup((state) => state.selectedRuleIds);
   const toggleRule = useCleanup((state) => state.toggleRule);
   const selectRuleGroup = useCleanup((state) => state.selectRuleGroup);
@@ -48,6 +62,7 @@ export default function CleanupPage() {
   const clearRuleSelection = useCleanup((state) => state.clearRuleSelection);
   const cleaning = useCleanup((state) => state.cleaning);
   const isDesktop = useCleanup((state) => state.isDesktop);
+  const scanAll = useCleanup((state) => state.scanAll);
   const cleanRules = useCleanup((state) => state.cleanRules);
 
   const [mode, setMode] = useState<CleanTransport>('permanent');
@@ -68,42 +83,37 @@ export default function CleanupPage() {
 
   const groups = useMemo(() => groupByRisk(items), [items]);
 
+  const autostartHandledRef = useRef(false);
+  useEffect(() => {
+    if (!ready || autostartHandledRef.current) {
+      return;
+    }
+    autostartHandledRef.current = true;
+    if (!consumeScanAutostart()) {
+      return;
+    }
+
+    const state = useCleanup.getState();
+    if (!state.scanning && !state.cleaning) {
+      void scanAll();
+    }
+  }, [ready, scanAll]);
+
   if (!ready) {
     return (
-      <div className="app-page">
+      <div className="app-page cleanup-page">
         <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
+        <WorkspaceTabs active="cleanup" />
         <LoadingPanel />
       </div>
     );
   }
 
-  if (!report) {
-    return (
-      <div className="app-page">
-        <PageIntro eyebrow="CLEANUP PLAN" title={PAGE_TITLE} description={PAGE_DESCRIPTION} />
-        {scanning ? (
-          <>
-            <ScanStrip />
-            <LoadingPanel label={scanLabel || '正在扫描 C 盘…'} />
-          </>
-        ) : (
-          <EmptyState
-            icon={<DeleteOutlined />}
-            title="还没有可展示的清理建议"
-            description="先扫描一次 C 盘，DriveTidy 会按风险整理临时文件、缓存与系统项目。"
-            action={
-              <Button
-                type="primary"
-                onClick={requestScanFlow}
-              >
-                开始扫描
-              </Button>
-            }
-          />
-        )}
-      </div>
-    );
-  }
+  const scanInProgress = scanning || scanStatus === 'running';
+  const scanIncomplete = scanStatus === 'failed' || scanStatus === 'cancelled';
+  const pageTitle = scanInProgress ? SCAN_TITLE : PAGE_TITLE;
+  const pageDescription = scanInProgress ? SCAN_DESCRIPTION : PAGE_DESCRIPTION;
+  const isAdmin = report?.isAdmin ?? false;
 
   const selectedItems = items.filter((item) => selectedRuleIds.includes(item.ruleId));
   const selectedCleanableItems = selectedItems.filter(
@@ -122,7 +132,7 @@ export default function CleanupPage() {
       item.cleanable &&
       item.exists &&
       item.requiresAdmin &&
-      !report.isAdmin &&
+      !isAdmin &&
       item.bytes > 0,
   );
   const confirmItems: ConfirmCleanItem[] = selectedCleanableItems.map((item) => ({
@@ -155,24 +165,90 @@ export default function CleanupPage() {
     <div className="app-page cleanup-page">
       <PageIntro
         eyebrow="CLEANUP PLAN"
-        title={PAGE_TITLE}
-        description={PAGE_DESCRIPTION}
+        title={pageTitle}
+        description={pageDescription}
         actions={
-          <div className="cleanup-legend-card">
-            <span>
-              <strong>{formatCount(report.items.filter((item) => item.exists).length)}</strong>
-              项扫描结果
-            </span>
-            <span className="cleanup-legend-divider" />
-            <span>
-              <strong>{formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))}</strong>
-              涉及体积
-            </span>
-          </div>
+          report && !scanInProgress ? (
+            <div className="cleanup-legend-card">
+              <span>
+                <strong>
+                  {formatCount(report.items.filter((item) => item.exists).length)}
+                </strong>
+                项扫描结果
+              </span>
+              <span className="cleanup-legend-divider" />
+              <span>
+                <strong>
+                  {formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))}
+                </strong>
+                涉及体积
+              </span>
+            </div>
+          ) : undefined
         }
       />
 
-      <ScanStrip />
+      <WorkspaceTabs active="cleanup" />
+
+      {scanInProgress ? (
+        <ScanProgressPanel />
+      ) : !report ? (
+        <EmptyState
+          icon={<DeleteOutlined />}
+          title={
+            scanStatus === 'failed'
+              ? '上次扫描失败'
+              : scanStatus === 'cancelled'
+                ? '上次扫描已停止'
+                : '还没有可展示的清理建议'
+          }
+          description={
+            scanStatus === 'failed'
+              ? '没有可展示的完整结果。请重新扫描一次。'
+              : scanStatus === 'cancelled'
+                ? '扫描已停止，还没有完整结果。请重新扫描一次。'
+                : '先扫描一次 C 盘，DriveTidy 会按风险整理临时文件、缓存与系统项目。'
+          }
+          action={
+            <Button
+              type="primary"
+              icon={<ReloadOutlined />}
+              disabled={cleaning}
+              onClick={() => {
+                void scanAll();
+              }}
+              data-testid="cleanup-start-scan"
+            >
+              开始扫描
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          {scanIncomplete ? (
+            <div
+              className="scan-issue-banner"
+              role="status"
+              data-testid="scan-issue-banner"
+            >
+              <ExclamationCircleFilled />
+              <span>
+                {scanStatus === 'failed'
+                  ? '上次扫描失败，以下仍是上一次结果。'
+                  : '上次扫描已停止，以下仍是上一次结果。'}
+              </span>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                disabled={cleaning}
+                onClick={() => {
+                  void scanAll();
+                }}
+              >
+                重新扫描
+              </Button>
+            </div>
+          ) : null}
 
       {lockedItems.length > 0 ? (
         <div className="admin-callout reveal">
@@ -197,7 +273,7 @@ export default function CleanupPage() {
             (item) =>
               item.cleanable &&
               item.exists &&
-              (!item.requiresAdmin || report.isAdmin),
+              (!item.requiresAdmin || isAdmin),
           );
           const selectedInGroup = group.items.filter((item) =>
             selectedRuleIds.includes(item.ruleId),
@@ -251,7 +327,7 @@ export default function CleanupPage() {
                   const isChecked = selectedRuleIds.includes(item.ruleId);
                   const disabled =
                     busy ||
-                    (item.requiresAdmin && !report.isAdmin) ||
+                    (item.requiresAdmin && !isAdmin) ||
                     !item.cleanable ||
                     !item.exists;
 
@@ -261,7 +337,7 @@ export default function CleanupPage() {
                       item={item}
                       checked={isChecked}
                       disabled={disabled}
-                      isAdmin={report.isAdmin}
+                      isAdmin={isAdmin}
                       onToggle={toggleRule}
                     />
                   );
@@ -304,6 +380,8 @@ export default function CleanupPage() {
           </Button>
         </div>
       </div>
+        </>
+      )}
 
       <CleanConfirmModal
         open={confirmOpen}

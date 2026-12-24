@@ -24,6 +24,7 @@ import { LoadingPanel } from '../components/LoadingPanel';
 import { ModeControl } from '../components/ModeControl';
 import { PageIntro } from '../components/PageIntro';
 import { ScanStrip } from '../components/ScanStrip';
+import { WorkspaceTabs } from '../components/WorkspaceTabs';
 import { TreeReviewModal } from './components/TreeReviewModal';
 import { TreeRootRow } from './components/TreeRootRow';
 import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
@@ -127,6 +128,7 @@ export default function AiReviewPage() {
           title={PAGE_TITLE}
           description={PAGE_DESCRIPTION}
         />
+        <WorkspaceTabs active="ai-review" />
         <ScanStrip />
         <LoadingPanel label={scanning ? scanLabel || '正在寻找候选项…' : '正在读取本机候选项…'} />
       </div>
@@ -220,6 +222,8 @@ export default function AiReviewPage() {
           </div>
         }
       />
+
+      <WorkspaceTabs active="ai-review" />
 
       <ScanStrip />
 
