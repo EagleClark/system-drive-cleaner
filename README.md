@@ -2,11 +2,11 @@
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI 兼容或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.5.1**
+当前版本：**v0.6.0**
 
 ![DriveTidy 空间概览](docs/screenshots/overview.png)
 
-> 主界面截图来自 Windows 桌面端 v0.3.0，扫描的是开发机的 C 盘；v0.4.0 起的模型选择、不处理清单与目录树截图见下方。不同机器上的扫描结果会不同。
+> 主界面截图来自 Windows 桌面端 v0.3.0，扫描的是开发机的 C 盘；v0.4.0 起的模型选择、不处理清单、目录树与 v0.6.0 的扫描流程截图见下方。不同机器上的扫描结果会不同。
 
 ## 为什么是 DriveTidy
 
@@ -34,9 +34,13 @@
 ![DriveTidy 扫描清单](docs/screenshots/scan.png)
 
 - 扫描在 Rust 后台线程执行；切换页面后重新进入，仍显示同一次扫描任务与进度。
+- “重新扫描”会直接进入扫描清单，逐项展示当前的实时状态；由重新扫描发起的清理任务完成后自动进入清理建议，不需要再手动点一次。停止扫描或扫描失败时不会跳转；仅查找 AI 候选的任务不会跳到清理建议。
+- 扫描来源会在页面上明确标注：Windows 桌面端显示“真实扫描”，浏览器演示模式显示“演示数据”。内置清理规则的名称固定为 25 项；每项的大小、文件数、耗时与完成状态由 Rust 实时读取当前 C 盘得出，浏览器演示模式除外。
 - 25 个清理项目逐项显示“等待中 / 正在扫描 / 完成 / 已取消”，并展示扫描出的体积、文件数与耗时。
 - 开启 AI 研判时，清单末尾还会展示 AI 候选阶段；候选查找与清理规则并行，不必等清理建议全部扫完才开始。
 - 支持停止扫描、完整重扫，以及只重新查找 AI 候选。
+
+![重新扫描完成后自动进入清理建议，并标明真实扫描来源](docs/screenshots/scan-flow.png)
 
 ### 清理建议
 
@@ -242,8 +246,8 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 
 当前基线：
 
-- Vitest：36 项通过；
-- Playwright：11 项通过；
+- Vitest：38 项通过；
+- Playwright：12 项通过；
 - Rust：48 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
 ## 构建与发布
@@ -257,7 +261,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/DriveTidy_0.5.1_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DriveTidy_0.6.0_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -265,8 +269,8 @@ src-tauri/target/release/bundle/nsis/DriveTidy_0.5.1_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 ## 已知限制
@@ -303,6 +307,13 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求 OpenAI 兼容接口的 `/models` 或 Ollama 的 `/api/tags`，不会上传任何本机文件数据。
+
+## v0.6.0 更新摘要
+
+1. **扫描流程串起来**：点击“重新扫描”或“开始扫描”会直接进入扫描清单，不再停留在原页面；由重新扫描发起的清理扫描完成后会自动进入清理建议。
+2. **扫描动态更完整**：扫描页显示逐项进度与动态清单；完成后先显示“正在进入清理建议”，约 1.6 秒后自动跳转，也可以点击“立即查看”。
+3. **不会误跳转**：停止扫描、扫描失败、仅查找 AI 候选都不会自动进入清理建议；自动跳转只跟随用户主动发起的清理扫描。
+4. **明确扫描来源**：桌面端扫描页标注“真实扫描”，浏览器演示模式标注“演示数据”；同时说明 25 条内置规则名称固定，但每次扫描的结果由 Rust 实时读取 C 盘得出。
 
 ## v0.5.1 更新摘要
 

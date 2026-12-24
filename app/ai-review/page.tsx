@@ -29,6 +29,7 @@ import { TreeRootRow } from './components/TreeRootRow';
 import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
+import { requestScanFlow } from '../lib/scanFlow';
 import type { AiCandidate, CleanResult, CleanTransport } from '../lib/types';
 
 const PAGE_TITLE = (
@@ -472,9 +473,7 @@ export default function AiReviewPage() {
               action={
                 <Button
                   loading={scanning}
-                  onClick={() => {
-                    void useCleanup.getState().scanAll();
-                  }}
+                  onClick={requestScanFlow}
                 >
                   重新扫描
                 </Button>

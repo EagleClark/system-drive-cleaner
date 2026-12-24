@@ -24,6 +24,7 @@ import { formatBytes, formatCount, formatDateTime, formatPercent } from './lib/f
 import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from './lib/labels';
 import { useCleanup } from './lib/store/cleanup';
 import { isLlmActive, useLlm } from './lib/store/llm';
+import { requestScanFlow } from './lib/scanFlow';
 
 export default function DashboardPage() {
   const ready = useCleanup((state) => state.ready);
@@ -85,9 +86,7 @@ export default function DashboardPage() {
             action={
               <Button
                 type="primary"
-                onClick={() => {
-                  void useCleanup.getState().scanAll();
-                }}
+                onClick={requestScanFlow}
               >
                 开始扫描
               </Button>

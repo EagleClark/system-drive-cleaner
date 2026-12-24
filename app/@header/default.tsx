@@ -12,6 +12,7 @@ import { formatBytes } from '../lib/format';
 import { useCleanup } from '../lib/store/cleanup';
 import { AppLink } from '../components/AppLink';
 import { isLlmActive, useLlm } from '../lib/store/llm';
+import { requestScanFlow } from '../lib/scanFlow';
 
 export default function Header() {
   const pathname = usePathname();
@@ -36,7 +37,7 @@ export default function Header() {
       return;
     }
 
-    void useCleanup.getState().scanAll();
+    requestScanFlow();
   };
 
   return (

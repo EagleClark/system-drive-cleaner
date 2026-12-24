@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import {
   ArrowRightOutlined,
   CheckCircleFilled,
@@ -25,6 +26,8 @@ import {
 } from '../lib/format';
 import { useCleanup } from '../lib/store/cleanup';
 import { isLlmActive, useLlm } from '../lib/store/llm';
+import { navigateTo } from '../lib/navigation';
+import { consumeScanAutostart } from '../lib/scanFlow';
 import type {
   ScanChecklistItem,
   ScanItemStatus,
@@ -54,6 +57,8 @@ const ITEM_LABELS: Record<ScanItemStatus, string> = {
   cancelled: '已取消',
   failed: '失败',
 };
+
+const AUTO_FORWARD_DELAY_MS = 1600;
 
 function ItemStatusIcon({ status }: { status: ScanItemStatus }) {
   if (status === 'running') {
@@ -89,6 +94,7 @@ export default function ScanPage() {
   const scanning = useCleanup((state) => state.scanning);
   const scanStatus = useCleanup((state) => state.scanStatus);
   const scanMode = useCleanup((state) => state.scanMode);
+  const scanFollow = useCleanup((state) => state.scanFollow);
   const scanChecklist = useCleanup((state) => state.scanChecklist);
   const scanLabel = useCleanup((state) => state.scanLabel);
   const scanCurrent = useCleanup((state) => state.scanCurrent);
@@ -105,6 +111,58 @@ export default function ScanPage() {
   const llmConfig = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
   const llmActive = isLlmActive(llmConfig, llmEnabled);
+  const isDesktop = useCleanup((state) => state.isDesktop);
+  const running = scanning || scanStatus === 'running';
+  const autostartHandledRef = useRef(false);
+
+  const beginFollowScan = () => {
+    void scanAll(true);
+  };
+
+  const beginCandidateScan = () => {
+    void scanOnlyCandidates();
+  };
+
+  useEffect(() => {
+    if (!ready || autostartHandledRef.current) {
+      return;
+    }
+    autostartHandledRef.current = true;
+    if (!consumeScanAutostart()) {
+      return;
+    }
+
+    const state = useCleanup.getState();
+    if (state.cleaning) {
+      return;
+    }
+    if (state.scanning) {
+      state.setScanFollow(true);
+    } else {
+      void scanAll(true);
+    }
+  }, [ready, scanAll]);
+
+  const showFlowNote = scanFollow && running && scanMode !== 'candidates';
+  const showAutoForward =
+    scanFollow &&
+    scanStatus === 'completed' &&
+    scanMode !== 'candidates';
+
+  useEffect(() => {
+    if (!showAutoForward) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      navigateTo('/cleanup');
+    }, AUTO_FORWARD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [showAutoForward]);
+
+  const scanPageDescription = isDesktop
+    ? '由重新扫描发起的清理扫描，完成后会自动进入清理建议；这里能看到每个项目的实时状态，也可以中途停止。'
+    : '浏览器演示模式：以下为示例数据，不会读取本机磁盘；桌面端使用 Rust 真实扫描，完成后会自动进入清理建议。';
 
   if (!ready) {
     return (
@@ -119,7 +177,6 @@ export default function ScanPage() {
     );
   }
 
-  const running = scanning || scanStatus === 'running';
   const percent =
     scanTotal > 0
       ? Math.min(100, Math.round((scanCurrent / scanTotal) * 100))
@@ -142,8 +199,26 @@ export default function ScanPage() {
       <PageIntro
         eyebrow="SCAN TASKS"
         title={PAGE_TITLE}
-        description="扫描任务在 Rust 后台线程中执行，切换页面不会中断；这里能看到每个项目的实时状态。"
+        description={scanPageDescription}
       />
+
+      {showAutoForward ? (
+        <div
+          className="scan-auto-forward"
+          role="status"
+          aria-live="polite"
+          data-testid="scan-auto-forward"
+        >
+          <CheckCircleFilled />
+          <div>
+            <strong>扫描完成，正在进入清理建议</strong>
+            <span>马上打开按风险分层的清理建议；需要复查时可以返回扫描清单。</span>
+          </div>
+          <AppLink href="/cleanup" className="action-link action-link-primary">
+            立即查看 <ArrowRightOutlined />
+          </AppLink>
+        </div>
+      ) : null}
 
       {scanChecklist.length === 0 && !running ? (
         <EmptyState
@@ -158,9 +233,7 @@ export default function ScanPage() {
             <Button
               type="primary"
               icon={<ReloadOutlined />}
-              onClick={() => {
-                void scanAll();
-              }}
+              onClick={beginFollowScan}
               data-testid="scan-page-start"
             >
               开始扫描
@@ -172,9 +245,24 @@ export default function ScanPage() {
           <section className="panel scan-job-panel reveal">
             <div className="scan-job-top">
               <div>
-                <div className="panel-kicker">BACKGROUND SCAN · RUST</div>
+                <div className="panel-kicker">
+                  {isDesktop ? 'BACKGROUND SCAN · RUST' : 'BACKGROUND SCAN · DEMO'}
+                </div>
                 <h2>扫描任务</h2>
                 <p className="scan-job-description">{scanModeDescription}</p>
+                <div
+                  className={`scan-source-line${isDesktop ? ' is-live' : ' is-demo'}`}
+                  data-testid="scan-source"
+                >
+                  <span className="scan-source-badge">
+                    {isDesktop ? '真实扫描' : '演示数据'}
+                  </span>
+                  <span>
+                    {isDesktop
+                      ? '内置 25 条清理规则名称固定；每次扫描的大小、文件数、耗时与完成状态都由 Rust 实时读取当前 C 盘得出。'
+                      : '浏览器演示模式使用示例数据，不会读取本机 C 盘；完整功能请在桌面端运行。'}
+                  </span>
+                </div>
               </div>
               <span className={`scan-job-status is-${scanStatus}`} data-testid="scan-job-status">
                 {running ? <LoadingOutlined spin /> : null}
@@ -218,6 +306,13 @@ export default function ScanPage() {
               </div>
             ) : null}
 
+            {showFlowNote ? (
+              <div className="scan-flow-note" role="status" data-testid="scan-flow-note">
+                <ArrowRightOutlined />
+                <span>扫描完成后会自动进入清理建议，不需要手动点。</span>
+              </div>
+            ) : null}
+
             {scanStatus === 'failed' ? (
               <div className="scan-job-error">
                 <ExclamationCircleFilled />
@@ -242,9 +337,7 @@ export default function ScanPage() {
                     type="primary"
                     icon={<ReloadOutlined />}
                     disabled={cleaning}
-                    onClick={() => {
-                      void scanAll();
-                    }}
+                    onClick={beginFollowScan}
                     data-testid="scan-page-start"
                   >
                     重新扫描
@@ -253,9 +346,7 @@ export default function ScanPage() {
                     <Button
                       icon={<ThunderboltOutlined />}
                       disabled={cleaning}
-                      onClick={() => {
-                        void scanOnlyCandidates();
-                      }}
+                      onClick={beginCandidateScan}
                       data-testid="scan-page-candidates"
                     >
                       仅查找 AI 候选

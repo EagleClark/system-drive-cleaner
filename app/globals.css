@@ -4078,6 +4078,43 @@ summary:focus-visible {
   line-height: 1.6;
 }
 
+.scan-source-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.scan-source-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-2);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.scan-source-line.is-live .scan-source-badge {
+  color: var(--safe);
+  background: var(--safe-soft);
+  border-color: var(--safe-line);
+}
+
+.scan-source-line.is-demo .scan-source-badge {
+  color: var(--caution);
+  background: var(--caution-soft);
+  border-color: var(--caution-line);
+}
+
 .scan-job-status {
   display: inline-flex;
   align-items: center;
@@ -4200,6 +4237,62 @@ summary:focus-visible {
   color: var(--muted);
   font-size: 10px;
   line-height: 1.65;
+}
+
+.scan-flow-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.scan-flow-note .anticon {
+  color: var(--accent);
+}
+
+.scan-auto-forward {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 16px;
+}
+
+.scan-auto-forward > .anticon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.scan-auto-forward > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.scan-auto-forward strong {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.scan-auto-forward span {
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.scan-auto-forward .action-link {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .scan-checklist {
@@ -4472,6 +4565,15 @@ summary:focus-visible {
   .scan-job-top {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .scan-auto-forward {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scan-auto-forward .action-link {
+    margin-top: 4px;
   }
 
   .scan-checklist-head {

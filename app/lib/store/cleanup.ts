@@ -49,6 +49,7 @@ interface CleanupState {
   scanning: boolean;
   scanStatus: ScanJobStatus;
   scanMode: ScanJobMode;
+  scanFollow: boolean;
   scanChecklist: ScanChecklistItem[];
   scanLabel: string;
   scanCurrent: number;
@@ -69,8 +70,9 @@ interface CleanupState {
   analyzing: boolean;
   error: string | null;
   bootstrap: () => Promise<void>;
-  scanAll: () => Promise<void>;
+  scanAll: (follow?: boolean) => Promise<void>;
   scanOnlyCandidates: () => Promise<void>;
+  setScanFollow: (follow: boolean) => void;
   cancelScan: () => void;
   refreshDrive: () => Promise<void>;
   refreshHistory: () => Promise<void>;
@@ -105,6 +107,7 @@ const DATA_RESET = {
   scanning: false,
   scanStatus: 'idle',
   scanMode: 'full',
+  scanFollow: false,
   scanChecklist: [],
   scanLabel: '',
   scanCurrent: 0,
@@ -387,7 +390,7 @@ async function pollUntilTerminal(
   }
 }
 
-async function beginScan(mode: ScanJobMode) {
+async function beginScan(mode: ScanJobMode, follow = false) {
   const current = useCleanup.getState();
   if (current.scanning || current.cleaning) {
     return;
@@ -399,6 +402,7 @@ async function beginScan(mode: ScanJobMode) {
     scanning: true,
     scanStatus: 'running',
     scanMode: mode,
+    scanFollow: follow,
     scanChecklist: [],
     scanLabel: scanModeLabel(mode),
     scanCurrent: 0,
@@ -537,8 +541,8 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 
     return bootstrapPromise;
   },
-  scanAll: async () => {
-    await beginScan(hasActiveAiReview() ? 'full' : 'rules');
+  scanAll: async (follow = false) => {
+    await beginScan(hasActiveAiReview() ? 'full' : 'rules', follow);
   },
   scanOnlyCandidates: async () => {
     if (!hasActiveAiReview()) {
@@ -547,6 +551,9 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     }
 
     await beginScan('candidates');
+  },
+  setScanFollow: (follow) => {
+    set({ scanFollow: follow });
   },
   cancelScan: () => {
     if (!get().scanning) {

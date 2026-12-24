@@ -12,6 +12,7 @@ import { useLlm } from './lib/store/llm';
 import { useTheme } from './lib/store/theme';
 import { buildThemeConfig } from './lib/theme';
 import { navigateTo } from './lib/navigation';
+import { requestScanFlow } from './lib/scanFlow';
 
 const { Content, Header, Sider } = Layout;
 const GITHUB_URL = 'https://github.com/EagleClark/system-drive-cleaner';
@@ -95,7 +96,7 @@ export default function AppProviders(props: {
 
     void (async () => {
       await register('menu-scan', () => {
-        void useCleanup.getState().scanAll();
+        requestScanFlow();
       });
       await register('menu-about', () => {
         navigateTo('/about');

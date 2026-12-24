@@ -22,6 +22,7 @@ import { apiLlmModels, apiLlmTest } from '../lib/api/cleaner';
 import { formatDateTime, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
+import { requestScanFlow } from '../lib/scanFlow';
 import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
 import { ScanStrip } from '../components/ScanStrip';
@@ -74,7 +75,6 @@ export default function SettingsPage() {
   const report = useCleanup((state) => state.report);
   const drive = useCleanup((state) => state.drive);
   const scanning = useCleanup((state) => state.scanning);
-  const scanAll = useCleanup((state) => state.scanAll);
   const cancelScan = useCleanup((state) => state.cancelScan);
 
   const [testing, setTesting] = useState(false);
@@ -465,9 +465,7 @@ export default function SettingsPage() {
                   type="primary"
                   ghost
                   icon={<SyncOutlined />}
-                  onClick={() => {
-                    void scanAll();
-                  }}
+                  onClick={requestScanFlow}
                   data-testid="settings-scan-now"
                 >
                   立即扫描

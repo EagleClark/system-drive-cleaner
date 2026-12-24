@@ -22,6 +22,7 @@ import {
 } from '../lib/format';
 import { groupByRisk, RISK_META } from '../lib/rules';
 import { useCleanup } from '../lib/store/cleanup';
+import { requestScanFlow } from '../lib/scanFlow';
 import type { CleanResult, CleanTransport } from '../lib/types';
 
 const PAGE_TITLE = (
@@ -93,9 +94,7 @@ export default function CleanupPage() {
             action={
               <Button
                 type="primary"
-                onClick={() => {
-                  void useCleanup.getState().scanAll();
-                }}
+                onClick={requestScanFlow}
               >
                 开始扫描
               </Button>

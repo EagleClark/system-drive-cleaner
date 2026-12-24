@@ -22,6 +22,10 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
+vi.mock('@/app/lib/navigation', () => ({
+  navigateTo: vi.fn(),
+}));
+
 beforeEach(async () => {
   await prepareDemoState();
 });
@@ -283,6 +287,7 @@ describe('扫描清单', () => {
     expect(screen.queryByTestId('scan-item-ai-candidates')).not.toBeInTheDocument();
     expect(screen.getByTestId('scan-page')).toHaveTextContent('AI 研判未开启');
     expect(screen.getByTestId('scan-page')).toHaveTextContent('逐项扫描清单');
+    expect(screen.getByTestId('scan-source')).toHaveTextContent('演示数据');
 
     useLlm.getState().updateConfig({ apiKey: 'sk-test' });
     await waitFor(() => {

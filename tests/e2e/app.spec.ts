@@ -226,6 +226,22 @@ test.describe('扫描任务', () => {
     );
     await waitForScan(page);
   });
+
+  test('重新扫描进入扫描清单，完成后自动进入清理建议', async ({ page }) => {
+    await page.goto('/');
+    await waitForScan(page);
+
+    await page.getByTestId('scan-button').click();
+    await expect(page).toHaveURL(/\/scan(?:\?autostart=1)?$/);
+    await expect(page.getByTestId('scan-page')).toBeVisible();
+    await expect(page.getByTestId('scan-checklist')).toBeVisible();
+    await expect(page.getByTestId('scan-source')).toContainText('演示数据');
+    await expect(page.getByTestId('scan-auto-forward')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page).toHaveURL(/\/cleanup$/, { timeout: 20_000 });
+    await expect(page.getByTestId('rule-row-hibernation-file')).toBeVisible();
+  });
 });
 
 test.describe('AI 研判', () => {
