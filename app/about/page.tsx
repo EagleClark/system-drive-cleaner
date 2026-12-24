@@ -55,7 +55,7 @@ export default function AboutPage() {
                 <span>Windows C 盘分级清理与 LLM 辅助研判工具</span>
               </div>
             </div>
-            <span className="settings-version">v{appInfo?.version ?? '0.3.0'}</span>
+            <span className="settings-version">v{appInfo?.version ?? '0.3.1'}</span>
           </div>
 
           <p className="about-copy about-lead">

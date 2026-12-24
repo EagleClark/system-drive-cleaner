@@ -161,21 +161,35 @@ function ConfirmBody({
         ) : null}
 
         {requireAck ? (
-          <Checkbox
-            className="confirm-ack"
-            checked={acknowledged}
-            disabled={processing}
-            onChange={(event) => setAcknowledged(event.target.checked)}
-            data-testid="confirm-ack"
+          <div
+            className={`confirm-ack-panel${acknowledged ? ' is-checked' : ''}`}
+            data-testid="confirm-ack-panel"
           >
-            我已确认这些项目不再需要，并理解上述后果。
-          </Checkbox>
+            <div className="confirm-ack-head">
+              <span className="confirm-required-badge">必填</span>
+              <span>清理前必须勾选确认</span>
+            </div>
+            <Checkbox
+              className="confirm-ack"
+              checked={acknowledged}
+              disabled={processing}
+              aria-required="true"
+              onChange={(event) => setAcknowledged(event.target.checked)}
+              data-testid="confirm-ack"
+            >
+              我已确认这些项目不再需要，并理解上述后果。
+            </Checkbox>
+          </div>
         ) : null}
 
         {processing ? (
           <div className="confirm-processing" role="status">
             <LoadingOutlined spin />
-            <span>正在清理，请勿关闭窗口。较大的文件夹可能需要一点时间。</span>
+            <span>
+              {mode === 'recycle'
+                ? '正在移入回收站，文件较多时可能需要一点时间，请勿关闭窗口。'
+                : '正在永久删除，请勿关闭窗口。较大的文件夹可能需要一点时间。'}
+            </span>
           </div>
         ) : null}
 

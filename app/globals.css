@@ -2193,14 +2193,68 @@ summary:focus-visible {
   border-color: var(--line);
 }
 
+.confirm-ack-panel {
+  margin-top: 16px;
+  padding: 12px 13px 13px;
+  background: linear-gradient(135deg, var(--caution-soft), transparent);
+  border: 1px solid var(--caution-line);
+  border-radius: 12px;
+}
+
+.confirm-ack-panel.is-checked {
+  background: linear-gradient(135deg, var(--accent-soft), transparent);
+  border-color: var(--accent-line);
+}
+
+.confirm-ack-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--caution);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.confirm-ack-panel.is-checked .confirm-ack-head {
+  color: var(--accent);
+}
+
+.confirm-required-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 7px;
+  color: var(--surface);
+  background: var(--caution);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.confirm-ack-panel.is-checked .confirm-required-badge {
+  background: var(--accent);
+}
+
 .confirm-ack {
-  margin-top: 14px;
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.6;
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.65;
+}
+
+.confirm-ack .ant-checkbox {
+  top: 2px;
 }
 
 .confirm-ack .ant-checkbox + span {
+  padding-inline-start: 9px;
   white-space: normal;
 }
 

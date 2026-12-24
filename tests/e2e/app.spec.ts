@@ -167,6 +167,8 @@ test.describe('清理流程', () => {
     await page.getByTestId('rule-checkbox-npm-cache').click();
     await page.getByTestId('open-confirm').click();
     await expect(page.getByTestId('confirm-ack')).toBeVisible();
+    await expect(page.getByTestId('confirm-ack-panel')).toContainText('必填');
+    await expect(page.getByTestId('confirm-ack-panel')).toContainText('清理前必须勾选确认');
     await expect(page.getByTestId('confirm-clean')).toBeDisabled();
 
     await page.getByTestId('confirm-ack').click();

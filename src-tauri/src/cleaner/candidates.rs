@@ -1,4 +1,4 @@
-use crate::cleaner::clean::{delete_tree, recycle_entry, FailureSink};
+use crate::cleaner::clean::{delete_tree, FailureSink};
 use crate::cleaner::platform::{
   env_path, is_critical_or_ancestor, is_reparse_point, is_within, metadata_is_reparse_point,
   modified_millis, normalize_for_compare, normalize_lexical, now_millis, path_is_same_or_ancestor,
@@ -501,41 +501,109 @@ pub fn clean_candidates(
   let mut total_files = 0u64;
   let mut total_failures = 0u64;
 
-  for candidate in candidates {
-    let path = Path::new(&candidate.path);
-    let mut failures = FailureSink {
-      count: 0,
-      messages: Vec::new(),
-    };
-    let mut item_bytes = 0u64;
-    let mut item_files = 0u64;
+  if permanent {
+    for candidate in &candidates {
+      let path = Path::new(&candidate.path);
+      let mut failures = FailureSink::new();
+      let mut item_bytes = 0u64;
+      let mut item_files = 0u64;
 
-    if let Err(error) = ensure_safe_candidate(path) {
-      failures.record(error);
-    } else if !path.exists() {
-      failures.record(format!("{} 已不存在，跳过。", candidate.path));
-    } else if permanent {
-      let (bytes, files) = delete_tree(path, true, &mut failures);
-      item_bytes = bytes;
-      item_files = files;
-    } else {
-      let (bytes, files) = recycle_entry(path, &mut failures);
-      item_bytes = bytes;
-      item_files = files;
+      if let Err(error) = ensure_safe_candidate(path) {
+        failures.record(error);
+      } else if !path.exists() {
+        failures.record(format!("{} 已不存在，跳过。", candidate.path));
+      } else {
+        let (bytes, files) = delete_tree(path, true, &mut failures);
+        item_bytes = bytes;
+        item_files = files;
+      }
+
+      total_bytes = total_bytes.saturating_add(item_bytes);
+      total_files = total_files.saturating_add(item_files);
+      total_failures = total_failures.saturating_add(failures.count);
+      messages.extend(failures.messages);
+      items.push(CleanedItemResult {
+        id: candidate.id.clone(),
+        title: candidate.name.clone(),
+        bytes: item_bytes,
+        file_count: item_files,
+        failed_count: failures.count,
+        mode: "permanent".into(),
+      });
+    }
+  } else {
+    let mut failures: Vec<FailureSink> =
+      (0..candidates.len()).map(|_| FailureSink::new()).collect();
+    let mut results: Vec<Option<CleanedItemResult>> = (0..candidates.len()).map(|_| None).collect();
+    let mut pending = Vec::new();
+
+    for (index, candidate) in candidates.iter().enumerate() {
+      let path = Path::new(&candidate.path);
+      if let Err(error) = ensure_safe_candidate(path) {
+        failures[index].record(error);
+      } else if !path.exists() {
+        failures[index].record(format!("{} 已不存在，跳过。", candidate.path));
+      } else {
+        pending.push(index);
+        continue;
+      }
+
+      results[index] = Some(CleanedItemResult {
+        id: candidate.id.clone(),
+        title: candidate.name.clone(),
+        bytes: 0,
+        file_count: 0,
+        failed_count: failures[index].count,
+        mode: "recycle".into(),
+      });
     }
 
-    total_bytes = total_bytes.saturating_add(item_bytes);
-    total_files = total_files.saturating_add(item_files);
-    total_failures = total_failures.saturating_add(failures.count);
-    messages.extend(failures.messages);
-    items.push(CleanedItemResult {
-      id: candidate.id.clone(),
-      title: candidate.name.clone(),
-      bytes: item_bytes,
-      file_count: item_files,
-      failed_count: failures.count,
-      mode: if permanent { "permanent" } else { "recycle" }.into(),
-    });
+    let batch_ok = pending.is_empty() || {
+      let paths: Vec<&Path> = pending
+        .iter()
+        .map(|index| Path::new(&candidates[*index].path))
+        .collect();
+      trash::delete_all(paths).is_ok()
+    };
+
+    for index in pending {
+      let candidate = &candidates[index];
+      let path = Path::new(&candidate.path);
+      let mut success = batch_ok || !path.exists();
+
+      if !success {
+        match trash::delete(path) {
+          Ok(()) => success = true,
+          Err(error) => {
+            failures[index].record(format!("无法移入回收站 {}：{error}", candidate.path))
+          }
+        }
+      }
+
+      let (item_bytes, item_files) = if success {
+        (candidate.size_bytes, candidate.file_count)
+      } else {
+        (0, 0)
+      };
+      results[index] = Some(CleanedItemResult {
+        id: candidate.id.clone(),
+        title: candidate.name.clone(),
+        bytes: item_bytes,
+        file_count: item_files,
+        failed_count: failures[index].count,
+        mode: "recycle".into(),
+      });
+      total_bytes = total_bytes.saturating_add(item_bytes);
+      total_files = total_files.saturating_add(item_files);
+    }
+
+    for (index, result) in results.into_iter().enumerate() {
+      let result = result.expect("candidate result must be initialized");
+      let failure_sink = std::mem::replace(&mut failures[index], FailureSink::new());
+      total_failures = total_failures.saturating_add(failure_sink.count);
+      messages.extend(failure_sink.messages);
+      items.push(result);
+    }
   }
 
   store.remove(ids);
@@ -625,5 +693,78 @@ mod tests {
     assert_eq!(result.file_count, 1);
     assert_eq!(result.failed_count, 0);
     assert!(store.find(&["cand-test".to_string()]).is_empty());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  #[ignore = "touches the real Windows Recycle Bin"]
+  fn recycle_candidate_cleanup_batches_two_directories() {
+    if env_path("USERPROFILE").is_none() {
+      return;
+    }
+
+    let base = test_temp_path("candidate-recycle");
+    let first = base.join("first");
+    let second = base.join("second");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    fs::write(first.join("a.bin"), vec![1u8; 512]).unwrap();
+    fs::write(first.join("b.bin"), vec![1u8; 256]).unwrap();
+    fs::write(second.join("c.bin"), vec![2u8; 1024]).unwrap();
+
+    let store = CandidateStore::default();
+    store.replace(vec![
+      AiCandidate {
+        id: "cand-first".into(),
+        name: "first".into(),
+        path: first.to_string_lossy().to_string(),
+        kind: "directory".into(),
+        source: "测试".into(),
+        size_bytes: 768,
+        file_count: 2,
+        modified_at: now_millis(),
+        age_days: 0,
+        extension: None,
+      },
+      AiCandidate {
+        id: "cand-second".into(),
+        name: "second".into(),
+        path: second.to_string_lossy().to_string(),
+        kind: "directory".into(),
+        source: "测试".into(),
+        size_bytes: 1024,
+        file_count: 1,
+        modified_at: now_millis(),
+        age_days: 0,
+        extension: None,
+      },
+    ]);
+
+    let result = clean_candidates(
+      &store,
+      &["cand-first".to_string(), "cand-second".to_string()],
+      false,
+    )
+    .unwrap();
+
+    assert!(!first.exists());
+    assert!(!second.exists());
+    assert_eq!(result.bytes, 1792);
+    assert_eq!(result.file_count, 3);
+    assert_eq!(result.failed_count, 0);
+    assert!(store.find(&["cand-first".to_string()]).is_empty());
+
+    let names = [
+      first.file_name().unwrap().to_os_string(),
+      second.file_name().unwrap().to_os_string(),
+    ];
+    let items: Vec<_> = trash::os_limited::list()
+      .unwrap()
+      .into_iter()
+      .filter(|item| names.contains(&item.name))
+      .collect();
+    assert_eq!(items.len(), 2);
+    trash::os_limited::purge_all(&items).unwrap();
+    let _ = fs::remove_dir_all(&base);
   }
 }

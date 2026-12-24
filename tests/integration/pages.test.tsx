@@ -60,6 +60,8 @@ describe('清理建议', () => {
     const confirmButton = await screen.findByTestId('confirm-clean');
     expect(confirmButton).toBeDisabled();
     expect(screen.getByTestId('confirm-ack')).toBeInTheDocument();
+    expect(screen.getByTestId('confirm-ack-panel')).toBeInTheDocument();
+    expect(screen.getByText('必填')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('confirm-ack'));
     expect(confirmButton).toBeEnabled();

@@ -1,15 +1,25 @@
 use crate::cleaner::platform::{
-  empty_recycle_bin, is_critical_or_ancestor, is_reparse_point, is_user_admin,
-  metadata_is_reparse_point, recycle_bin_info,
+  empty_recycle_bin, env_path, is_critical_or_ancestor, is_reparse_point, is_user_admin, is_within,
+  metadata_is_reparse_point, now_millis, recycle_bin_info,
 };
 use crate::cleaner::rules::{expand_rule_paths, find_rule};
 use crate::cleaner::scan::measure_paths;
 use crate::cleaner::types::{CleanMethod, CleanResult, CleanedItemResult, CleanupRule};
 use rayon::prelude::*;
+#[cfg(windows)]
+use std::ffi::c_void;
 use std::fs;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use windows_sys::Win32::Security::{
+  GetFileSecurityW, SetFileSecurityW, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION,
+  OWNER_SECURITY_INFORMATION,
+};
 
 const MAX_FAILURE_MESSAGES: usize = 40;
+const ROOT_RECYCLE_MIN_CHILDREN: usize = 64;
 
 pub struct FailureSink {
   pub count: u64,
@@ -248,37 +258,239 @@ pub fn delete_tree(root: &Path, include_root: bool, failures: &mut FailureSink) 
   (bytes, files)
 }
 
-fn direct_children(root: &Path, failures: &mut FailureSink) -> Vec<PathBuf> {
+struct DirectChildren {
+  paths: Vec<PathBuf>,
+  has_reparse: bool,
+}
+
+fn list_direct_children(root: &Path, failures: &mut FailureSink) -> DirectChildren {
   let Ok(read) = fs::read_dir(root) else {
     failures.record(format!(
       "无法读取目录 {}（可能没有权限）",
       display_path(root)
     ));
-    return Vec::new();
+    return DirectChildren {
+      paths: Vec::new(),
+      has_reparse: false,
+    };
   };
 
-  read
-    .flatten()
-    .filter(|entry| {
-      entry
-        .metadata()
-        .map(|metadata| !metadata_is_reparse_point(&metadata))
-        .unwrap_or(false)
-    })
-    .map(|entry| entry.path())
-    .collect()
+  let mut paths = Vec::new();
+  let mut has_reparse = false;
+
+  for entry in read.flatten() {
+    let Ok(metadata) = entry.metadata() else {
+      continue;
+    };
+    if metadata_is_reparse_point(&metadata) {
+      has_reparse = true;
+      continue;
+    }
+    paths.push(entry.path());
+  }
+
+  DirectChildren { paths, has_reparse }
+}
+
+fn direct_children(root: &Path, failures: &mut FailureSink) -> Vec<PathBuf> {
+  list_direct_children(root, failures).paths
 }
 
 pub(crate) fn recycle_entry(path: &Path, failures: &mut FailureSink) -> (u64, u64) {
-  let measured = measure_paths(path, true);
+  recycle_entry_with_metrics(path, None, failures)
+}
+
+pub(crate) fn recycle_entry_with_metrics(
+  path: &Path,
+  known_metrics: Option<(u64, u64)>,
+  failures: &mut FailureSink,
+) -> (u64, u64) {
+  let metrics = known_metrics.unwrap_or_else(|| {
+    let measured = measure_paths(path, true);
+    (measured.bytes, measured.file_count)
+  });
 
   match trash::delete(path) {
-    Ok(()) => (measured.bytes, measured.file_count),
+    Ok(()) => metrics,
     Err(error) => {
       failures.record(format!("无法移入回收站 {}：{error}", display_path(path)));
       (0, 0)
     }
   }
+}
+
+fn recycle_measured_children(
+  entries: Vec<(PathBuf, u64, u64)>,
+  failures: &mut FailureSink,
+) -> (u64, u64) {
+  if entries.is_empty() {
+    return (0, 0);
+  }
+
+  let paths: Vec<&Path> = entries.iter().map(|(path, _, _)| path.as_path()).collect();
+  let mut bytes = 0u64;
+  let mut files = 0u64;
+
+  if trash::delete_all(paths).is_ok() {
+    for (_, item_bytes, item_files) in entries {
+      bytes = bytes.saturating_add(item_bytes);
+      files = files.saturating_add(item_files);
+    }
+    return (bytes, files);
+  }
+
+  for (path, item_bytes, item_files) in entries {
+    if !path.exists() {
+      bytes = bytes.saturating_add(item_bytes);
+      files = files.saturating_add(item_files);
+      continue;
+    }
+
+    match trash::delete(&path) {
+      Ok(()) => {
+        bytes = bytes.saturating_add(item_bytes);
+        files = files.saturating_add(item_files);
+      }
+      Err(error) => {
+        failures.record(format!("无法移入回收站 {}：{error}", display_path(&path)));
+      }
+    }
+  }
+
+  (bytes, files)
+}
+
+#[cfg(windows)]
+struct RootSecurity {
+  info: u32,
+  descriptor: Vec<u8>,
+}
+
+#[cfg(windows)]
+fn wide_path(path: &Path) -> Vec<u16> {
+  path
+    .as_os_str()
+    .encode_wide()
+    .chain(std::iter::once(0))
+    .collect()
+}
+
+#[cfg(windows)]
+fn capture_root_security(root: &Path) -> Option<RootSecurity> {
+  let info = DACL_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION;
+  let wide = wide_path(root);
+  let mut needed = 0u32;
+  unsafe {
+    GetFileSecurityW(wide.as_ptr(), info, std::ptr::null_mut(), 0, &mut needed);
+  }
+  if needed == 0 {
+    return None;
+  }
+
+  let mut descriptor = vec![0u8; needed as usize];
+  let ok = unsafe {
+    GetFileSecurityW(
+      wide.as_ptr(),
+      info,
+      descriptor.as_mut_ptr().cast(),
+      needed,
+      &mut needed,
+    )
+  };
+  if ok == 0 {
+    return None;
+  }
+
+  Some(RootSecurity { info, descriptor })
+}
+
+#[cfg(windows)]
+fn restore_root_security(root: &Path, security: &RootSecurity) -> bool {
+  let wide = wide_path(root);
+  unsafe {
+    SetFileSecurityW(
+      wide.as_ptr(),
+      security.info,
+      security.descriptor.as_ptr() as *mut c_void,
+    ) != 0
+  }
+}
+
+#[cfg(windows)]
+fn can_create_directory_in(parent: &Path) -> bool {
+  let probe = parent.join(format!(
+    ".drivetidy-probe-{}-{}",
+    std::process::id(),
+    now_millis()
+  ));
+
+  match fs::create_dir(&probe) {
+    Ok(()) => {
+      let _ = fs::remove_dir(&probe);
+      true
+    }
+    Err(_) => false,
+  }
+}
+
+#[cfg(windows)]
+fn try_recycle_contents_root(
+  root: &Path,
+  children: &DirectChildren,
+  failures: &mut FailureSink,
+) -> Option<(u64, u64)> {
+  if children.has_reparse || children.paths.len() < ROOT_RECYCLE_MIN_CHILDREN {
+    return None;
+  }
+
+  let profile = env_path("USERPROFILE")?;
+  if !is_within(root, &profile) {
+    return None;
+  }
+
+  if !fs::symlink_metadata(root)
+    .map(|meta| meta.is_dir())
+    .unwrap_or(false)
+  {
+    return None;
+  }
+
+  let parent = root.parent()?;
+  let security = capture_root_security(root)?;
+  if !can_create_directory_in(parent) {
+    return None;
+  }
+
+  let measured = measure_paths(root, false);
+  if trash::delete(root).is_err() {
+    return None;
+  }
+
+  if fs::create_dir_all(root).is_err() {
+    failures.record(format!(
+      "内容已移入回收站，但无法重新创建目录 {}，请手动创建。",
+      display_path(root)
+    ));
+    return Some((measured.bytes, measured.file_count));
+  }
+
+  if !restore_root_security(root, &security) {
+    failures.record(format!(
+      "目录 {} 已重新创建，但恢复原权限失败，请检查目录权限。",
+      display_path(root)
+    ));
+  }
+
+  Some((measured.bytes, measured.file_count))
+}
+
+#[cfg(not(windows))]
+fn try_recycle_contents_root(
+  _root: &Path,
+  _children: &DirectChildren,
+  _failures: &mut FailureSink,
+) -> Option<(u64, u64)> {
+  None
 }
 
 fn ensure_safe_root(rule: &CleanupRule, root: &Path) -> Result<(), String> {
@@ -327,16 +539,21 @@ fn clean_rule_contents_permanent(root: &Path, failures: &mut FailureSink) -> (u6
 }
 
 fn clean_rule_contents_recycle(root: &Path, failures: &mut FailureSink) -> (u64, u64) {
-  let mut bytes = 0u64;
-  let mut files = 0u64;
-
-  for child in direct_children(root, failures) {
-    let (child_bytes, child_files) = recycle_entry(&child, failures);
-    bytes = bytes.saturating_add(child_bytes);
-    files = files.saturating_add(child_files);
+  let children = list_direct_children(root, failures);
+  if let Some(result) = try_recycle_contents_root(root, &children, failures) {
+    return result;
   }
 
-  (bytes, files)
+  let measured: Vec<(PathBuf, u64, u64)> = children
+    .paths
+    .par_iter()
+    .map(|child| {
+      let measured = measure_paths(child, true);
+      (child.clone(), measured.bytes, measured.file_count)
+    })
+    .collect();
+
+  recycle_measured_children(measured, failures)
 }
 
 fn clean_rule_targets(root: &Path, permanent: bool, failures: &mut FailureSink) -> (u64, u64) {
@@ -611,5 +828,85 @@ mod tests {
 
     let _ = fs::remove_dir_all(&parent);
     let _ = fs::remove_dir_all(&target);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn directory_security_descriptor_survives_recreation() {
+    use std::process::Command;
+
+    let root = test_root("security");
+    fs::create_dir_all(&root).unwrap();
+    let output = Command::new("icacls")
+      .arg(&root)
+      .args(["/grant", "*S-1-1-0:(OI)(CI)RX"])
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "icacls failed: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+
+    let before = capture_root_security(&root).unwrap();
+    fs::remove_dir(&root).unwrap();
+    fs::create_dir(&root).unwrap();
+    assert!(restore_root_security(&root, &before));
+    let after = capture_root_security(&root).unwrap();
+    // Windows 会把 SE_DACL_AUTO_INHERITED 等控制位规范化；比较权限主体即可。
+    let mut expected = before.descriptor;
+    let mut actual = after.descriptor;
+    expected[2..4].fill(0);
+    actual[2..4].fill(0);
+    assert_eq!(expected, actual);
+
+    let _ = fs::remove_dir_all(&root);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  #[ignore = "touches the real Windows Recycle Bin"]
+  fn recycling_many_children_keeps_root_and_purges_test_item() {
+    let root = test_root("recycle-root");
+    fs::create_dir_all(&root).unwrap();
+    for index in 0..ROOT_RECYCLE_MIN_CHILDREN + 6 {
+      fs::write(root.join(format!("file-{index}.bin")), b"x").unwrap();
+    }
+
+    let started = std::time::Instant::now();
+    let rule = rule_for(root.clone(), CleanMethod::Contents);
+    let result = clean_rule(&rule, false).unwrap();
+    println!("recycle root elapsed: {:?}", started.elapsed());
+
+    assert!(root.exists(), "根目录应被重新创建");
+    assert_eq!(result.bytes, (ROOT_RECYCLE_MIN_CHILDREN + 6) as u64);
+    assert_eq!(result.file_count, (ROOT_RECYCLE_MIN_CHILDREN + 6) as u64);
+    assert_eq!(result.failed_count, 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    let name = root.file_name().unwrap().to_os_string();
+    let items: Vec<_> = trash::os_limited::list()
+      .unwrap()
+      .into_iter()
+      .filter(|item| item.name == name)
+      .collect();
+    assert_eq!(items.len(), 1, "应将根目录作为一个回收站项目");
+    trash::os_limited::purge_all(&items).unwrap();
+
+    let leftovers: Vec<_> = trash::os_limited::list()
+      .unwrap()
+      .into_iter()
+      .filter(|item| {
+        item
+          .name
+          .to_string_lossy()
+          .starts_with("drivetidy-test-clean-recycle-root-")
+      })
+      .collect();
+    if !leftovers.is_empty() {
+      trash::os_limited::purge_all(&leftovers).unwrap();
+    }
+
+    let _ = fs::remove_dir_all(&root);
   }
 }
