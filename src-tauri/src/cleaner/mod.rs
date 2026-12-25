@@ -238,6 +238,19 @@ pub async fn ai_tree_children(app: AppHandle, parent_id: String) -> Result<AiTre
 }
 
 #[tauri::command]
+pub async fn ai_rule_tree_children(
+  app: AppHandle,
+  rule_id: String,
+) -> Result<AiTreeChildren, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    let store = app.state::<CandidateStore>();
+    candidates::rule_tree_children(&store, &rule_id)
+  })
+  .await
+  .map_err(|error| format!("读取规则目录树失败：{error}"))?
+}
+
+#[tauri::command]
 pub fn get_history() -> Result<Vec<HistoryEntry>, String> {
   history::list_history()
 }

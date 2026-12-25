@@ -82,19 +82,34 @@ export default function DashboardPage() {
   const safe = cleanable.filter((item) => item.risk === 'safe');
   const caution = cleanable.filter((item) => item.risk === 'caution');
   const manual = report.items.filter((item) => item.risk === 'risky' && item.exists);
+  const largeFiles = candidates.filter((candidate) => candidate.source === '大文件');
+  const aiCandidates = candidates.filter((candidate) => candidate.source !== '大文件');
+  const safeLargeFiles = largeFiles.filter((candidate) => candidate.risk === 'safe');
+  const cautionLargeFiles = largeFiles.filter((candidate) => candidate.risk !== 'safe');
+  const safeLargeBytes = safeLargeFiles.reduce(
+    (sum, candidate) => sum + candidate.sizeBytes,
+    0,
+  );
+  const cautionLargeBytes = cautionLargeFiles.reduce(
+    (sum, candidate) => sum + candidate.sizeBytes,
+    0,
+  );
+  const largeFileBytes = safeLargeBytes + cautionLargeBytes;
   const safeAccessible = safe.filter((item) => !item.requiresAdmin || report.isAdmin);
-  const safeAccessibleBytes = safeAccessible.reduce((sum, item) => sum + item.bytes, 0);
+  const safeAccessibleBytes =
+    safeAccessible.reduce((sum, item) => sum + item.bytes, 0) + safeLargeBytes;
   const safeLocked = safe.filter(
     (item) => item.requiresAdmin && !report.isAdmin && item.bytes > 0,
   );
   const safeLockedBytes = safeLocked.reduce((sum, item) => sum + item.bytes, 0);
-  const cautionBytes = caution.reduce((sum, item) => sum + item.bytes, 0);
+  const cautionBytes =
+    caution.reduce((sum, item) => sum + item.bytes, 0) + cautionLargeBytes;
   const manualBytes = manual.reduce((sum, item) => sum + item.bytes, 0);
   const candidateBytes = candidates.reduce((sum, item) => sum + item.sizeBytes, 0);
   const allCleanableBytes = [...safe, ...caution].reduce(
     (sum, item) => sum + item.bytes,
     0,
-  );
+  ) + safeLargeBytes + cautionLargeBytes;
 
   const expectedFreeable = allCleanableBytes;
   const otherUsed = Math.max(
@@ -104,6 +119,7 @@ export default function DashboardPage() {
   const totalForMap = Math.max(
     drive.totalBytes,
     safe.reduce((sum, item) => sum + item.bytes, 0) +
+      safeLargeBytes +
       cautionBytes +
       manualBytes +
       otherUsed +
@@ -113,7 +129,7 @@ export default function DashboardPage() {
     {
       key: 'safe',
       label: '安全可清理',
-      bytes: safe.reduce((sum, item) => sum + item.bytes, 0),
+      bytes: safe.reduce((sum, item) => sum + item.bytes, 0) + safeLargeBytes,
       color: 'var(--chart-safe)',
     },
     { key: 'caution', label: '谨慎可清理', bytes: cautionBytes, color: 'var(--chart-caution)' },
@@ -222,8 +238,11 @@ export default function DashboardPage() {
               {formatBytes(safeAccessibleBytes)}
             </strong>
             <span className="scan-highlight-meta">
-              {formatCount(safeAccessible.length)} 项 ·{' '}
-              {formatCount(report.totalFiles)} 个文件已扫描
+              {formatCount(safeAccessible.length + safeLargeFiles.length)} 项 ·{' '}
+              {formatCount(
+                report.totalFiles + largeFiles.reduce((sum, file) => sum + file.fileCount, 0),
+              )}{' '}
+              个文件已扫描
             </span>
           </div>
 
@@ -231,14 +250,14 @@ export default function DashboardPage() {
             <div className="scan-risk-row">
               <div className="scan-risk-main">
                 <RiskBadge risk="safe" />
-                <span>{formatCount(safe.length)} 项</span>
+                <span>{formatCount(safe.length + safeLargeFiles.length)} 项</span>
               </div>
               <strong>{formatBytes(safeAccessibleBytes)}</strong>
             </div>
             <div className="scan-risk-row">
               <div className="scan-risk-main">
                 <RiskBadge risk="caution" />
-                <span>{formatCount(caution.length)} 项</span>
+                <span>{formatCount(caution.length + cautionLargeFiles.length)} 项</span>
               </div>
               <strong>{formatBytes(cautionBytes)}</strong>
             </div>
@@ -264,13 +283,24 @@ export default function DashboardPage() {
             <div>
               <ThunderboltOutlined />
               <span>
-                {!llmActive
-                  ? 'AI 研判未开启'
-                  : candidatesLoaded
-                    ? `AI 候选项 ${formatCount(candidates.length)} 项${
-                        candidateBytes > 0 ? ` · ${formatBytes(candidateBytes)}` : ''
+                {largeFiles.length > 0
+                  ? `大文件 ${formatCount(largeFiles.length)} 项 · ${formatBytes(largeFileBytes)}`
+                  : null}
+                {largeFiles.length > 0 && llmActive ? ' · ' : null}
+                {llmActive
+                  ? candidatesLoaded
+                    ? `AI 候选 ${formatCount(aiCandidates.length)} 项${
+                        aiCandidates.length > 0 && candidateBytes > 0
+                          ? ` · ${formatBytes(
+                              aiCandidates.reduce(
+                                (sum, candidate) => sum + candidate.sizeBytes,
+                                0,
+                              ),
+                            )}`
+                          : ''
                       }`
-                    : 'AI 候选列表尚未加载'}
+                    : 'AI 候选列表尚未加载'
+                  : 'AI 研判未开启'}
               </span>
             </div>
             {!llmActive ? (

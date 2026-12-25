@@ -42,6 +42,12 @@ import type {
 
 const PAGE_TITLE = '清理建议';
 const GROUP_RISKS: RiskLevel[] = ['safe', 'caution', 'risky'];
+type CleanupFilter =
+  | 'all'
+  | RiskLevel
+  | 'large-files'
+  | 'ai-candidates'
+  | 'rules';
 
 interface CleanupGroup {
   risk: RiskLevel;
@@ -65,8 +71,6 @@ export default function CleanupPage() {
   const scanStatus = useCleanup((state) => state.scanStatus);
   const selectedRuleIds = useCleanup((state) => state.selectedRuleIds);
   const toggleRule = useCleanup((state) => state.toggleRule);
-  const selectRuleGroup = useCleanup((state) => state.selectRuleGroup);
-  const clearRuleGroup = useCleanup((state) => state.clearRuleGroup);
   const clearRuleSelection = useCleanup((state) => state.clearRuleSelection);
   const setRuleSelection = useCleanup((state) => state.setRuleSelection);
   const cleaning = useCleanup((state) => state.cleaning);
@@ -75,9 +79,7 @@ export default function CleanupPage() {
   const cleanSelection = useCleanup((state) => state.cleanSelection);
   const candidates = useCleanup((state) => state.candidates);
   const ignoredCandidates = useCleanup((state) => state.ignoredCandidates);
-  const candidatesLoaded = useCleanup((state) => state.candidatesLoaded);
   const verdicts = useCleanup((state) => state.verdicts);
-  const ruleVerdicts = useCleanup((state) => state.ruleVerdicts);
   const selectedCandidateIds = useCleanup((state) => state.selectedCandidateIds);
   const toggleCandidate = useCleanup((state) => state.toggleCandidate);
   const setCandidateSelection = useCleanup((state) => state.setCandidateSelection);
@@ -89,7 +91,6 @@ export default function CleanupPage() {
   );
   const scanOnlyCandidates = useCleanup((state) => state.scanOnlyCandidates);
   const analyzing = useCleanup((state) => state.analyzing);
-  const analyzeRuleItems = useCleanup((state) => state.analyzeRuleItems);
   const analyzeCandidates = useCleanup((state) => state.analyzeCandidates);
   const analyzeAllUnified = useCleanup((state) => state.analyzeAllUnified);
 
@@ -107,6 +108,7 @@ export default function CleanupPage() {
   const [ignoredOpen, setIgnoredOpen] = useState(false);
   const [treeRoot, setTreeRoot] = useState<AiCandidate | null>(null);
   const [analyzingTarget, setAnalyzingTarget] = useState<string | null>(null);
+  const [filter, setFilter] = useState<CleanupFilter>('all');
 
   const autostartHandledRef = useRef(false);
   useEffect(() => {
@@ -125,7 +127,13 @@ export default function CleanupPage() {
   }, [ready, scanAll]);
 
   const mainCandidates = useMemo(
-    () => candidates.filter((candidate) => candidate.source !== '目录树'),
+    () =>
+      candidates.filter(
+        (candidate) =>
+          candidate.source !== '目录树' &&
+          candidate.source !== '规则树' &&
+          candidate.source !== '清理规则',
+      ),
     [candidates],
   );
 
@@ -138,38 +146,55 @@ export default function CleanupPage() {
   );
 
   const groups = useMemo<CleanupGroup[]>(() => {
+    const candidateRisk = (candidate: AiCandidate): RiskLevel =>
+      candidate.source === '大文件'
+        ? candidate.risk ?? 'caution'
+        : 'caution';
+
     return GROUP_RISKS.map((risk) => {
-      const rules = ruleItems.filter((item) => item.risk === risk);
-      const groupCandidates = risk === 'caution' ? mainCandidates : [];
+      const rules =
+        filter === 'all' ||
+        filter === 'rules' ||
+        filter === risk
+          ? ruleItems.filter((item) => item.risk === risk)
+          : [];
+      const groupCandidates =
+        filter === 'rules'
+          ? []
+          : mainCandidates.filter((candidate) => candidateRisk(candidate) === risk);
+      const filteredCandidates = groupCandidates.filter((candidate) => {
+        if (filter === 'large-files') {
+          return candidate.source === '大文件';
+        }
+        if (filter === 'ai-candidates') {
+          return candidate.source !== '大文件';
+        }
+        return true;
+      });
+      const visibleRules =
+        filter === 'large-files' || filter === 'ai-candidates'
+          ? []
+          : rules;
       const entries = [
-        ...rules.map((item) => ({
+        ...visibleRules.map((item) => ({
           kind: 'rule' as const,
           item,
           bytes: item.bytes,
         })),
-        ...groupCandidates.map((candidate) => ({
+        ...filteredCandidates.map((candidate) => ({
           kind: 'candidate' as const,
           candidate,
           bytes: candidate.sizeBytes,
         })),
       ].sort((left, right) => right.bytes - left.bytes);
-      return { risk, rules, candidates: groupCandidates, entries };
+      return {
+        risk,
+        rules: visibleRules,
+        candidates: filteredCandidates,
+        entries,
+      };
     }).filter((group) => group.entries.length > 0);
-  }, [mainCandidates, ruleItems]);
-
-  const aiDeleteRuleIds = useMemo(
-    () =>
-      report
-        ? report.items
-            .filter(
-              (item) =>
-                isSelectable(item, report.isAdmin) &&
-                ruleVerdicts[item.ruleId]?.verdict === 'delete',
-            )
-            .map((item) => item.ruleId)
-        : [],
-    [report, ruleVerdicts],
-  );
+  }, [filter, mainCandidates, ruleItems]);
 
   const aiDeleteCandidateIds = useMemo(
     () =>
@@ -198,7 +223,39 @@ export default function CleanupPage() {
   const isAdmin = report?.isAdmin ?? false;
   const busy = scanning || cleaning || processing;
   const aiBusy = busy || analyzing;
-  const aiDeleteCount = aiDeleteRuleIds.length + aiDeleteCandidateIds.length;
+  const aiDeleteCount = aiDeleteCandidateIds.length;
+  const candidateRisk = (candidate: AiCandidate): RiskLevel =>
+    candidate.source === '大文件'
+      ? candidate.risk ?? 'caution'
+      : 'caution';
+  const filterCounts: Record<CleanupFilter, number> = {
+    all: ruleItems.length + mainCandidates.length,
+    safe:
+      ruleItems.filter((item) => item.risk === 'safe').length +
+      mainCandidates.filter((candidate) => candidateRisk(candidate) === 'safe')
+        .length,
+    caution:
+      ruleItems.filter((item) => item.risk === 'caution').length +
+      mainCandidates.filter((candidate) => candidateRisk(candidate) === 'caution')
+        .length,
+    risky: ruleItems.filter((item) => item.risk === 'risky').length,
+    'large-files': mainCandidates.filter(
+      (candidate) => candidate.source === '大文件',
+    ).length,
+    'ai-candidates': mainCandidates.filter(
+      (candidate) => candidate.source !== '大文件',
+    ).length,
+    rules: ruleItems.length,
+  };
+  const filterOptions: Array<{ key: CleanupFilter; label: string }> = [
+    { key: 'all', label: '全部' },
+    { key: 'safe', label: RISK_META.safe.label },
+    { key: 'caution', label: RISK_META.caution.label },
+    { key: 'risky', label: RISK_META.risky.label },
+    { key: 'large-files', label: '大文件' },
+    { key: 'ai-candidates', label: 'AI 候选' },
+    { key: 'rules', label: '规则项' },
+  ];
 
   const selectedRuleItems =
     report?.items.filter((item) => selectedRuleIds.includes(item.ruleId)) ?? [];
@@ -235,13 +292,17 @@ export default function CleanupPage() {
       title: candidate.name,
       bytes: candidate.sizeBytes,
       fileCount: candidate.fileCount,
-      risk: 'caution' as const,
+      risk: candidate.source === '大文件' ? (candidate.risk ?? 'caution') : 'caution',
     })),
   ];
   const requireAck =
     selectedRuleItems.some(
       (item) => item.risk !== 'safe' || item.method === 'recycle_bin',
-    ) || selectedCandidates.length > 0;
+    ) ||
+    selectedCandidates.some(
+      (candidate) =>
+        candidate.source !== '大文件' || (candidate.risk ?? 'caution') !== 'safe',
+    );
 
   const handleConfirm = async () => {
     setProcessing(true);
@@ -263,7 +324,12 @@ export default function CleanupPage() {
   };
 
   const handleSelectGroup = (group: CleanupGroup) => {
-    selectRuleGroup(group.risk);
+    const groupRuleIds = group.rules
+      .filter((item) => isSelectable(item, isAdmin))
+      .map((item) => item.ruleId);
+    if (groupRuleIds.length > 0) {
+      setRuleSelection(Array.from(new Set([...selectedRuleIds, ...groupRuleIds])));
+    }
     if (group.candidates.length > 0) {
       setCandidateSelection(
         Array.from(
@@ -277,7 +343,12 @@ export default function CleanupPage() {
   };
 
   const handleClearGroup = (group: CleanupGroup) => {
-    clearRuleGroup(group.risk);
+    const groupRuleIds = new Set(group.rules.map((item) => item.ruleId));
+    if (groupRuleIds.size > 0) {
+      setRuleSelection(
+        selectedRuleIds.filter((ruleId) => !groupRuleIds.has(ruleId)),
+      );
+    }
     if (group.candidates.length > 0) {
       const groupIds = new Set(group.candidates.map((candidate) => candidate.id));
       setCandidateSelection(
@@ -287,9 +358,6 @@ export default function CleanupPage() {
   };
 
   const handleSelectAiRecommendations = () => {
-    setRuleSelection(
-      Array.from(new Set([...selectedRuleIds, ...aiDeleteRuleIds])),
-    );
     setCandidateSelection(
       Array.from(new Set([...selectedCandidateIds, ...aiDeleteCandidateIds])),
     );
@@ -309,19 +377,31 @@ export default function CleanupPage() {
     }
   };
 
-  const handleAnalyzeRule = async (ruleId: string) => {
-    if (!aiActive) {
-      message.warning('请先在设置中配置并启用 AI 研判。');
-      return;
-    }
-    setAnalyzingTarget(`rule:${ruleId}`);
-    const analyzed = await analyzeRuleItems(llmConfig, [ruleId]);
-    setAnalyzingTarget(null);
-    if (analyzed) {
-      message.success('模型已完成该项目的研判');
-    } else {
-      showAnalyzeError();
-    }
+  const openRuleTree = (item: CleanupItem) => {
+    const path =
+      item.paths.length === 1
+        ? item.paths[0]
+        : `规则类别 · ${item.paths.length} 个实际路径`;
+    setTreeRoot({
+      id: `rule-tree:${item.ruleId}`,
+      name: item.title,
+      path,
+      kind: 'folder',
+      source: '清理规则',
+      sizeBytes: item.bytes,
+      fileCount: item.fileCount,
+      modifiedAt: item.newestModifiedAt,
+      ageDays:
+        item.newestModifiedAt > 0
+          ? Math.max(
+              0,
+              Math.floor(
+                (Date.now() - item.newestModifiedAt) / 86_400_000,
+              ),
+            )
+          : 0,
+      extension: null,
+    });
   };
 
   const handleAnalyzeCandidate = async (candidateId: string) => {
@@ -358,7 +438,7 @@ export default function CleanupPage() {
       ).length;
       message.success(
         folderCount > 0
-          ? `模型已完成 ${analyzed.length} 项研判；文件夹请在目录树中逐层研判`
+          ? `模型已完成 ${analyzed.length} 项单文件研判；文件夹请在目录树中逐层研判`
           : `模型已完成 ${analyzed.length} 项研判`,
       );
     } else {
@@ -417,13 +497,13 @@ export default function CleanupPage() {
             onClick={() => {
               void handleAnalyzeAll();
             }}
-            title="单文件与规则项直接研判；文件夹请在目录树中展开后逐层研判"
+            title="单文件候选直接研判；规则类别与文件夹请在目录树中逐层研判"
             data-testid="cleanup-ai-analyze-all"
           >
             AI 研判全部
           </Button>
         ) : null}
-        {aiActive && !candidatesLoaded ? (
+        {aiActive ? (
           <Button
             icon={<FileSearchOutlined />}
             disabled={busy}
@@ -510,6 +590,33 @@ export default function CleanupPage() {
             </div>
           ) : null}
 
+          <div
+            className="cleanup-filters"
+            role="group"
+            aria-label="筛选清理项目"
+            data-testid="cleanup-filters"
+          >
+            {filterOptions.map((option) => {
+              const count = filterCounts[option.key];
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  className={`cleanup-filter${
+                    filter === option.key ? ' is-active' : ''
+                  }`}
+                  disabled={count === 0 && filter !== option.key}
+                  aria-pressed={filter === option.key}
+                  onClick={() => setFilter(option.key)}
+                  data-testid={`cleanup-filter-${option.key}`}
+                >
+                  {option.label}
+                  <span>{formatCount(count)}</span>
+                </button>
+              );
+            })}
+          </div>
+
           {report && lockedItems.length > 0 ? (
             <div className="admin-callout reveal">
               <span className="admin-callout-icon">
@@ -587,7 +694,6 @@ export default function CleanupPage() {
                     {group.entries.map((entry) => {
                       if (entry.kind === 'rule') {
                         const item = entry.item;
-                        const verdict = ruleVerdicts[item.ruleId];
                         const disabled =
                           busy ||
                           (item.requiresAdmin && !isAdmin) ||
@@ -600,11 +706,10 @@ export default function CleanupPage() {
                             checked={selectedRuleIds.includes(item.ruleId)}
                             disabled={disabled}
                             isAdmin={isAdmin}
-                            onToggle={toggleRule}
-                            verdict={verdict}
-                            onAnalyze={handleAnalyzeRule}
-                            analyzing={analyzingTarget === `rule:${item.ruleId}`}
-                            aiDisabled={!aiActive || aiBusy}
+                              onToggle={toggleRule}
+                              onTree={openRuleTree}
+                              treeDisabled={busy}
+                              showAi={item.risk !== 'risky'}
                           />
                         );
                       }
@@ -734,6 +839,7 @@ export default function CleanupPage() {
         <TreeReviewModal
           key={treeRoot.id}
           root={treeRoot}
+          reviewOnly={treeRoot.source === '清理规则'}
           onClose={() => setTreeRoot(null)}
         />
       ) : null}

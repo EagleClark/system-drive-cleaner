@@ -33,10 +33,10 @@ describe('空间概览', () => {
     renderWithAntd(<DashboardPage />);
 
     expect(screen.getByText('C: 盘空间')).toBeInTheDocument();
-    expect(screen.getByTestId('safe-cleanable-bytes')).toHaveTextContent('9.28 GB');
+    expect(screen.getByTestId('safe-cleanable-bytes')).toHaveTextContent('10.5 GB');
     expect(screen.getByText('本次扫描')).toBeInTheDocument();
     expect(screen.getByText(/还有 3 项/)).toBeInTheDocument();
-    expect(screen.getByText('AI 研判未开启')).toBeInTheDocument();
+    expect(screen.getByText(/AI 研判未开启/)).toBeInTheDocument();
   });
 });
 
@@ -49,7 +49,42 @@ describe('清理建议', () => {
     expect(screen.getByTestId('rule-checkbox-windows-temp')).toBeDisabled();
     expect(screen.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
     expect(screen.getByTestId('rule-row-hibernation-file')).toHaveTextContent('仅建议');
-    expect(screen.getByTestId('selection-dock')).toHaveTextContent('已选 11 项');
+    expect(screen.getByTestId('selection-dock')).toHaveTextContent('已选 12 项');
+    expect(screen.getByTestId('candidate-checkbox-demo-large-1')).toBeChecked();
+    expect(screen.getByTestId('candidate-checkbox-demo-large-2')).not.toBeChecked();
+    expect(screen.queryByTestId('rule-tree-hibernation-file')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rule-tree-user-temp')).toBeInTheDocument();
+  });
+
+  it('顶部筛选可以按风险、大文件、AI 候选和规则项切换', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-filter-test' });
+    renderWithAntd(<CleanupPage />);
+    await useCleanup.getState().scanOnlyCandidates();
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('candidate-row-demo-cand-1')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+
+    await user.click(screen.getByTestId('cleanup-filter-large-files'));
+    expect(screen.getByTestId('candidate-row-demo-large-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('rule-row-user-temp')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('candidate-row-demo-cand-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('cleanup-filter-ai-candidates'));
+    expect(screen.getByTestId('candidate-row-demo-cand-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('candidate-row-demo-large-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('cleanup-filter-rules'));
+    expect(screen.getByTestId('rule-row-user-temp')).toBeInTheDocument();
+    expect(screen.queryByTestId('candidate-row-demo-cand-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('cleanup-filter-safe'));
+    expect(screen.getByTestId('rule-checkbox-user-temp')).toBeInTheDocument();
+    expect(screen.queryByTestId('rule-checkbox-npm-cache')).not.toBeInTheDocument();
+    expect(screen.getByTestId('candidate-checkbox-demo-large-1')).toBeInTheDocument();
   });
 
   it('谨慎项需要额外确认后才能清理', async () => {
@@ -91,19 +126,35 @@ describe('清理建议', () => {
     expect(screen.getByTestId('rule-checkbox-user-temp')).toBeChecked();
   });
 
-  it('建议先确认的规则项也可以进行 AI 研判', async () => {
+  it('建议先确认的规则项通过目录树研判', async () => {
     const user = userEvent.setup();
     useLlm.getState().updateConfig({ apiKey: 'sk-rule-test' });
     renderWithAntd(<CleanupPage />);
 
-    await user.click(screen.getByTestId('rule-ai-npm-cache'));
+    await user.click(screen.getByTestId('rule-tree-npm-cache'));
+    expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
+    expect(screen.getByTestId('tree-node-rule-tree:npm-cache')).toBeInTheDocument();
+    expect(screen.queryByTestId('tree-select-rule-tree:npm-cache')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tree-clean-selected')).not.toBeInTheDocument();
+
     await waitFor(
       () => {
-        expect(screen.getByTestId('rule-verdict-npm-cache')).toBeInTheDocument();
+        expect(
+          screen.getByTestId('tree-node-demo-rule-npm-cache-0'),
+        ).toBeInTheDocument();
       },
       { timeout: 3_000 },
     );
-    expect(useCleanup.getState().ruleVerdicts['npm-cache']).toBeTruthy();
+    await user.click(screen.getByTestId('tree-analyze-rule-tree:npm-cache'));
+    await waitFor(
+      () => {
+        expect(
+          screen.getByTestId('tree-node-demo-rule-npm-cache-0'),
+        ).toHaveTextContent('需要确认');
+      },
+      { timeout: 3_000 },
+    );
+    await user.click(screen.getByTestId('tree-close'));
   });
 
   it('规则项与 AI 候选可以在同一个确认流程中清理', async () => {
@@ -159,7 +210,7 @@ describe('AI 研判', () => {
 
     expect(screen.queryByTestId('cleanup-ai-analyze-all')).not.toBeInTheDocument();
     expect(screen.getByTestId('model-chip')).toHaveTextContent('还差 API Key');
-    expect(useCleanup.getState().candidatesLoaded).toBe(false);
+    expect(useCleanup.getState().candidatesLoaded).toBe(true);
 
     await useCleanup.getState().scanOnlyCandidates();
     expect(useCleanup.getState().scanning).toBe(false);

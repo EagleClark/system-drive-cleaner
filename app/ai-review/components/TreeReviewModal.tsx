@@ -77,9 +77,11 @@ function makeTreeItem(
 
 export function TreeReviewModal({
   root,
+  reviewOnly = false,
   onClose,
 }: {
   root: AiCandidate;
+  reviewOnly?: boolean;
   onClose: () => void;
 }) {
   const { message } = App.useApp();
@@ -645,14 +647,16 @@ export function TreeReviewModal({
                 <span className="tree-expand-spacer" />
               )}
             </button>
-            <Checkbox
-              checked={checked}
-              indeterminate={indeterminate}
-              disabled={processing}
-              onChange={(event) => toggleSelected(id, event.target.checked)}
-              aria-label={`选择 ${node.candidate.name}`}
-              data-testid={`tree-select-${id}`}
-            />
+            {reviewOnly ? null : (
+              <Checkbox
+                checked={checked}
+                indeterminate={indeterminate}
+                disabled={processing}
+                onChange={(event) => toggleSelected(id, event.target.checked)}
+                aria-label={`选择 ${node.candidate.name}`}
+                data-testid={`tree-select-${id}`}
+              />
+            )}
           </div>
 
           <div className="tree-node-main">
@@ -810,51 +814,76 @@ export function TreeReviewModal({
           </div>
 
           <div className="tree-selection-bar">
-            <div className="tree-selection-info">
-              <strong>{formatBytes(selectedBytes)}</strong>
-              <span>已选 {selectedNodes.length} 项</span>
-            </div>
-            <ModeControl value={mode} onChange={setMode} size="small" disabled={busy} />
-            <div className="tree-selection-actions">
-              {deleteRecommendationIds.length > 0 ? (
-                <Button
+            {reviewOnly ? (
+              <>
+                <div className="tree-selection-info">
+                  <span>规则类别树只用于 AI 研判；清理请回主列表勾选对应规则项。</span>
+                </div>
+                <div className="tree-selection-actions">
+                  <Button
+                    size="small"
+                    disabled={processing}
+                    onClick={onClose}
+                    data-testid="tree-close"
+                  >
+                    关闭
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="tree-selection-info">
+                  <strong>{formatBytes(selectedBytes)}</strong>
+                  <span>已选 {selectedNodes.length} 项</span>
+                </div>
+                <ModeControl
+                  value={mode}
+                  onChange={setMode}
                   size="small"
-                  type="dashed"
                   disabled={busy}
-                  onClick={() =>
-                    setSelectedIds(expandSelection(deleteRecommendationIds))
-                  }
-                  data-testid="tree-bulk-select"
-                >
-                  勾选 AI 建议清理（{deleteRecommendationIds.length}）
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                disabled={selectedNodes.length === 0 || busy}
-                onClick={() => setSelectedIds([])}
-              >
-                清空选择
-              </Button>
-              <Button
-                size="small"
-                type="primary"
-                icon={<DeleteOutlined />}
-                disabled={selectedNodes.length === 0 || busy}
-                onClick={() => setConfirmOpen(true)}
-                data-testid="tree-clean-selected"
-              >
-                清理所选
-              </Button>
-              <Button
-                size="small"
-                disabled={processing}
-                onClick={onClose}
-                data-testid="tree-close"
-              >
-                关闭
-              </Button>
-            </div>
+                />
+                <div className="tree-selection-actions">
+                  {deleteRecommendationIds.length > 0 ? (
+                    <Button
+                      size="small"
+                      type="dashed"
+                      disabled={busy}
+                      onClick={() =>
+                        setSelectedIds(expandSelection(deleteRecommendationIds))
+                      }
+                      data-testid="tree-bulk-select"
+                    >
+                      勾选 AI 建议清理（{deleteRecommendationIds.length}）
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="small"
+                    disabled={selectedNodes.length === 0 || busy}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    清空选择
+                  </Button>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<DeleteOutlined />}
+                    disabled={selectedNodes.length === 0 || busy}
+                    onClick={() => setConfirmOpen(true)}
+                    data-testid="tree-clean-selected"
+                  >
+                    清理所选
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={processing}
+                    onClick={onClose}
+                    data-testid="tree-close"
+                  >
+                    关闭
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </Modal>

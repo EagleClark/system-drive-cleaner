@@ -81,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.10.1',
+  version: '0.11.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -191,6 +191,32 @@ const INITIAL_CANDIDATES: AiCandidate[] = [
     modifiedAt: Date.now() - 12 * DAY,
     ageDays: 12,
     extension: null,
+  },
+  {
+    id: 'demo-large-1',
+    name: 'build-debug.log',
+    path: 'C:\\Users\\Demo\\Documents\\logs\\build-debug.log',
+    kind: 'file',
+    source: '大文件',
+    risk: 'safe',
+    sizeBytes: 1.2 * GB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 21 * DAY,
+    ageDays: 21,
+    extension: 'log',
+  },
+  {
+    id: 'demo-large-2',
+    name: 'holiday-2024.mp4',
+    path: 'C:\\Users\\Demo\\Videos\\holiday-2024.mp4',
+    kind: 'file',
+    source: '大文件',
+    risk: 'caution',
+    sizeBytes: 3.2 * GB,
+    fileCount: 1,
+    modifiedAt: Date.now() - 120 * DAY,
+    ageDays: 120,
+    extension: 'mp4',
   },
 ];
 
@@ -589,8 +615,12 @@ export function demoRuleItems(): CleanupItem[] {
 
 export function demoScanReport(): ScanReport {
   const items = demoRuleItems();
+  const largeFiles = demoCandidates().filter(
+    (candidate) => candidate.source === '大文件',
+  );
   return {
     items,
+    largeFiles,
     totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
     totalFiles: items.reduce((sum, item) => sum + item.fileCount, 0),
     scannedAt: Date.now(),
@@ -610,7 +640,11 @@ function demoTreeCandidates(): AiCandidate[] {
 }
 
 function demoAllCandidates(): AiCandidate[] {
-  return [...demoCandidates(), ...demoTreeCandidates()];
+  return [
+    ...demoCandidates(),
+    ...demoTreeCandidates(),
+    ...demoRuleTreeCandidates(),
+  ];
 }
 
 export function demoTreeChildren(parentId: string): AiTreeChildren {
@@ -624,6 +658,45 @@ export function demoTreeChildren(parentId: string): AiTreeChildren {
     ),
     truncated: false,
   };
+}
+
+function demoRuleTreeChildrenFor(ruleId: string): AiCandidate[] {
+  const item = demoRuleItems().find((entry) => entry.ruleId === ruleId);
+  if (!item) {
+    return [];
+  }
+
+  return item.paths.map((path, index) => {
+    const name = path.split('\\').filter(Boolean).pop() ?? path;
+    const kind = ruleId === 'thumbnail-cache' ? 'file' : 'folder';
+    const extension =
+      kind === 'file' && name.includes('.') ? name.split('.').pop() ?? null : null;
+    return {
+      id: `demo-rule-${ruleId}-${index}`,
+      name,
+      path,
+      kind,
+      source: '清理规则',
+      sizeBytes: Math.max(0, Math.round(item.bytes / item.paths.length)),
+      fileCount: Math.max(0, Math.round(item.fileCount / item.paths.length)),
+      modifiedAt: item.newestModifiedAt,
+      ageDays: 31,
+      extension,
+    };
+  });
+}
+
+export function demoRuleTreeChildren(ruleId: string): AiTreeChildren {
+  return {
+    items: demoRuleTreeChildrenFor(ruleId).filter(
+      (candidate) => !state.removedCandidates.has(candidate.id),
+    ),
+    truncated: false,
+  };
+}
+
+function demoRuleTreeCandidates(): AiCandidate[] {
+  return CLEANUP_RULES.flatMap((rule) => demoRuleTreeChildrenFor(rule.id));
 }
 
 export function demoVerdictsForAny(ids: string[]): AiVerdict[] {

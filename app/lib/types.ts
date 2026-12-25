@@ -52,6 +52,7 @@ export interface CleanupItem {
 
 export interface ScanReport {
   items: CleanupItem[];
+  largeFiles: AiCandidate[];
   totalBytes: number;
   totalFiles: number;
   scannedAt: number;
@@ -78,7 +79,7 @@ export type ScanItemStatus =
 export interface ScanChecklistItem {
   key: string;
   title: string;
-  group: 'rules' | 'candidates';
+  group: 'rules' | 'large-files' | 'candidates';
   risk: RiskLevel | null;
   status: ScanItemStatus;
   bytes: number;
@@ -135,6 +136,7 @@ export interface AiCandidate {
   path: string;
   kind: 'file' | 'folder';
   source: string;
+  risk?: RiskLevel;
   sizeBytes: number;
   fileCount: number;
   modifiedAt: number;

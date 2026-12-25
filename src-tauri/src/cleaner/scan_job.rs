@@ -1,4 +1,4 @@
-use crate::cleaner::candidates::{scan_candidates_sync, CandidateStore};
+use crate::cleaner::candidates::{scan_candidates_sync, scan_large_files_sync, CandidateStore};
 use crate::cleaner::platform::{is_user_admin, now_millis};
 use crate::cleaner::rules::all_rules;
 use crate::cleaner::scan::scan_rule;
@@ -115,13 +115,19 @@ impl ScanManager {
   fn run(&self, scan_id: u64, mode: ScanMode, app: AppHandle) {
     let rules = all_rules();
     let include_rules = mode != ScanMode::Candidates;
+    let include_large_files = mode != ScanMode::Candidates;
     let include_candidates = mode != ScanMode::Rules;
     let mut tasks = Vec::with_capacity(
-      (if include_rules { rules.len() } else { 0 }) + if include_candidates { 1 } else { 0 },
+      (if include_rules { rules.len() } else { 0 })
+        + if include_large_files { 1 } else { 0 }
+        + if include_candidates { 1 } else { 0 },
     );
 
     if include_rules {
       tasks.extend((0..rules.len()).map(JobTask::Rule));
+    }
+    if include_large_files {
+      tasks.push(JobTask::LargeFiles);
     }
     if include_candidates {
       tasks.push(JobTask::Candidates);
@@ -166,7 +172,9 @@ impl ScanManager {
           }
         }
         JobTask::Candidates => {
-          let item_index = if include_rules { rules.len() } else { 0 };
+          let item_index =
+            (if include_rules { rules.len() } else { 0 })
+              + if include_large_files { 1 } else { 0 };
 
           if cancel.load(Ordering::Relaxed) {
             manager.mark_item_status(scan_id, item_index, "cancelled");
@@ -221,6 +229,59 @@ impl ScanManager {
             }
           }
         }
+        JobTask::LargeFiles => {
+          let item_index = if include_rules { rules.len() } else { 0 };
+
+          if cancel.load(Ordering::Relaxed) {
+            manager.mark_item_status(scan_id, item_index, "cancelled");
+            return TaskOutcome::LargeFiles {
+              files: None,
+              error: Some("SCAN_CANCELLED".into()),
+            };
+          }
+
+          manager.mark_item_status(scan_id, item_index, "running");
+          let started = Instant::now();
+          match scan_large_files_sync(&cancel) {
+            Ok(files) => {
+              let bytes = files.iter().fold(0u64, |total, candidate| {
+                total.saturating_add(candidate.size_bytes)
+              });
+              let status = if cancel.load(Ordering::Relaxed) {
+                "cancelled"
+              } else {
+                "done"
+              };
+              manager.finish_item(
+                scan_id,
+                item_index,
+                status,
+                bytes,
+                files.len() as u64,
+                started.elapsed().as_millis() as u64,
+              );
+
+              TaskOutcome::LargeFiles {
+                files: (status == "done").then_some(files),
+                error: None,
+              }
+            }
+            Err(error) => {
+              manager.finish_item(
+                scan_id,
+                item_index,
+                "cancelled",
+                0,
+                0,
+                started.elapsed().as_millis() as u64,
+              );
+              TaskOutcome::LargeFiles {
+                files: None,
+                error: Some(error),
+              }
+            }
+          }
+        }
       })
       .collect();
 
@@ -229,6 +290,8 @@ impl ScanManager {
     let mut warnings = Vec::new();
     let mut candidates: Option<Vec<AiCandidate>> = None;
     let mut candidate_error = None;
+    let mut large_files: Option<Vec<AiCandidate>> = None;
+    let mut large_file_error = None;
 
     for outcome in outcomes {
       match outcome {
@@ -249,6 +312,15 @@ impl ScanManager {
           candidates = scanned;
           if error.is_some() {
             candidate_error = error;
+            }
+        }
+        TaskOutcome::LargeFiles {
+          files: scanned,
+          error,
+        } => {
+          large_files = scanned;
+          if error.is_some() {
+            large_file_error = error;
           }
         }
       }
@@ -288,6 +360,44 @@ impl ScanManager {
       return;
     }
 
+    if let Some(error) = large_file_error {
+      state.status = "failed".into();
+      state.error = Some(format!("大文件扫描失败：{error}"));
+      mark_running_as(&mut state, "cancelled");
+      recount(&mut state);
+      return;
+    }
+
+    if include_large_files && large_files.is_none() {
+      state.status = "failed".into();
+      state.error = Some("大文件扫描没有返回结果。".into());
+      mark_running_as(&mut state, "cancelled");
+      recount(&mut state);
+      return;
+    }
+
+    let previous_candidates = state.candidates.clone().unwrap_or_default();
+    let previous_large_files = state
+      .report
+      .as_ref()
+      .map(|report| report.large_files.clone())
+      .unwrap_or_default();
+    let final_large_files = if include_large_files {
+      large_files.clone().unwrap_or_default()
+    } else {
+      previous_large_files
+    };
+    let final_ai_candidates = if include_candidates {
+      candidates.clone().unwrap_or_default()
+    } else {
+      previous_candidates
+        .into_iter()
+        .filter(|candidate| candidate.source != "大文件")
+        .collect()
+    };
+    let mut combined_candidates = final_large_files.clone();
+    combined_candidates.extend(final_ai_candidates);
+
     let report = if include_rules {
       let items: Option<Vec<_>> = rule_items.into_iter().collect();
       let Some(items) = items else {
@@ -305,6 +415,7 @@ impl ScanManager {
         .fold(0u64, |total, item| total.saturating_add(item.file_count));
       Some(ScanReport {
         items,
+        large_files: final_large_files.clone(),
         total_bytes,
         total_files,
         scanned_at: now_millis(),
@@ -315,16 +426,14 @@ impl ScanManager {
       None
     };
 
-    if let Some(scanned) = &candidates {
-      app.state::<CandidateStore>().replace(scanned.clone());
-    }
+    app
+      .state::<CandidateStore>()
+      .replace(combined_candidates.clone());
 
     if report.is_some() {
       state.report = report;
     }
-    if let Some(scanned) = candidates {
-      state.candidates = Some(scanned);
-    }
+    state.candidates = Some(combined_candidates);
     state.status = "completed".into();
     state.error = None;
     recount(&mut state);
@@ -442,11 +551,17 @@ impl ScanManager {
     if let Some(candidates) = state.candidates.as_mut() {
       candidates.retain(|candidate| !ids.contains(&candidate.id));
     }
+    if let Some(report) = state.report.as_mut() {
+      report
+        .large_files
+        .retain(|candidate| !ids.contains(&candidate.id));
+    }
   }
 }
 
 enum JobTask {
   Rule(usize),
+  LargeFiles,
   Candidates,
 }
 
@@ -458,6 +573,10 @@ enum TaskOutcome {
   },
   Candidates {
     candidates: Option<Vec<AiCandidate>>,
+    error: Option<String>,
+  },
+  LargeFiles {
+    files: Option<Vec<AiCandidate>>,
     error: Option<String>,
   },
 }
@@ -492,6 +611,19 @@ fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
       file_count: 0,
       duration_ms: 0,
     }));
+  }
+
+  if mode != ScanMode::Candidates {
+    items.push(ScanChecklistItem {
+      key: "large-files".into(),
+      title: "扫描大文件".into(),
+      group: "large-files".into(),
+      risk: None,
+      status: "pending".into(),
+      bytes: 0,
+      file_count: 0,
+      duration_ms: 0,
+    });
   }
 
   if mode != ScanMode::Rules {
@@ -551,9 +683,11 @@ mod tests {
     let items = initial_items(ScanMode::Full);
     assert!(items.len() > 1);
     assert_eq!(items.last().unwrap().key, "ai-candidates");
+    assert!(items.iter().any(|item| item.key == "large-files"));
     assert_eq!(initial_items(ScanMode::Candidates).len(), 1);
     let rules_only = initial_items(ScanMode::Rules);
-    assert_eq!(rules_only.len(), all_rules().len());
+    assert_eq!(rules_only.len(), all_rules().len() + 1);
+    assert!(rules_only.iter().any(|item| item.key == "large-files"));
     assert!(rules_only.iter().all(|item| item.key != "ai-candidates"));
   }
 
@@ -594,6 +728,7 @@ mod tests {
           exists: true,
           newest_modified_at: 0,
         }],
+        large_files: Vec::new(),
         total_bytes: 100,
         total_files: 3,
         scanned_at: 1,
@@ -606,6 +741,7 @@ mod tests {
         path: r"C:\Users\Example\AppData\Local\Cache".into(),
         kind: "folder".into(),
         source: "测试".into(),
+        risk: None,
         size_bytes: 100,
         file_count: 3,
         modified_at: 0,

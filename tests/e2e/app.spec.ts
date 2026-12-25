@@ -18,7 +18,7 @@ test.describe('导航、主题与布局', () => {
     await expect(
       page.getByRole('heading', { name: '空间概览', level: 1 }),
     ).toBeVisible();
-    await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('9.28 GB');
+    await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('10.5 GB');
     await expect(page.getByTestId('demo-banner')).toBeVisible();
 
     await page.getByTestId('theme-toggle').click();
@@ -163,7 +163,7 @@ test.describe('清理流程', () => {
     await expect(page.getByTestId('rule-checkbox-windows-temp')).toBeDisabled();
     await expect(page.getByTestId('rule-checkbox-npm-cache')).not.toBeChecked();
     await expect(page.getByTestId('rule-row-hibernation-file')).toContainText('仅建议');
-    await expect(page.getByTestId('selection-dock')).toContainText('已选 11 项');
+    await expect(page.getByTestId('selection-dock')).toContainText('已选 12 项');
 
     await page.getByTestId('open-confirm').click();
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -172,7 +172,7 @@ test.describe('清理流程', () => {
 
     await expect(page.getByTestId('clean-result')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText('清理完成')).toBeVisible();
-    await expect(page.getByTestId('clean-result')).toContainText('9.28 GB');
+    await expect(page.getByTestId('clean-result')).toContainText('10.5 GB');
 
     await page.getByTestId('result-done').click();
     await expect(page.getByTestId('clean-result')).toBeHidden();

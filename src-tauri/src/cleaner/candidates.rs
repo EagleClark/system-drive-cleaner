@@ -3,10 +3,10 @@ use crate::cleaner::platform::{
   env_path, is_critical_or_ancestor, is_reparse_point, is_within, metadata_is_reparse_point,
   modified_millis, normalize_for_compare, normalize_lexical, now_millis, path_is_same_or_ancestor,
 };
-use crate::cleaner::rules::{all_rules, expand_rule_paths};
+use crate::cleaner::rules::{all_rules, expand_rule_paths, find_rule};
 use crate::cleaner::scan::{measure_paths, measure_paths_with_cancel};
 use crate::cleaner::types::{
-  AiCandidate, AiTreeChildren, CleanMethod, CleanResult, CleanedItemResult,
+  AiCandidate, AiTreeChildren, CleanMethod, CleanResult, CleanedItemResult, RiskLevel,
 };
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -19,11 +19,13 @@ const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
 const CACHE_MIN_AGE_DAYS: u64 = 30;
 const LARGE_DIR_MIN_BYTES: u64 = 512 * 1024 * 1024;
 const LARGE_FILE_MIN_BYTES: u64 = 50 * 1024 * 1024;
+const LARGE_FILE_SCAN_MIN_BYTES: u64 = 500 * 1024 * 1024;
 const LARGE_FILE_MIN_AGE_DAYS: u64 = 14;
 const CACHE_CANDIDATE_LIMIT: usize = 20;
 const LARGE_DIR_CANDIDATE_LIMIT: usize = 20;
 const FILE_CANDIDATE_LIMIT: usize = 12;
 const TOTAL_CANDIDATE_LIMIT: usize = 52;
+const LARGE_FILE_SCAN_LIMIT: usize = 100;
 const TREE_CHILD_LIMIT: usize = 200;
 
 #[derive(Default)]
@@ -192,6 +194,31 @@ impl CandidateCollector {
     modified_at: u64,
     extension: Option<String>,
   ) {
+    self.push_with_risk(
+      path,
+      name,
+      kind,
+      source,
+      bytes,
+      file_count,
+      modified_at,
+      extension,
+      None,
+    );
+  }
+
+  fn push_with_risk(
+    &mut self,
+    path: &Path,
+    name: String,
+    kind: &str,
+    source: &str,
+    bytes: u64,
+    file_count: u64,
+    modified_at: u64,
+    extension: Option<String>,
+    risk: Option<RiskLevel>,
+  ) {
     let normalized = normalize_lexical(path);
     if !self.seen.insert(normalized) {
       return;
@@ -209,6 +236,7 @@ impl CandidateCollector {
       path: display,
       kind: kind.into(),
       source: source.into(),
+      risk,
       size_bytes: bytes,
       file_count,
       modified_at,
@@ -348,7 +376,10 @@ fn collect_large_file_candidates(
         continue;
       }
 
-      if !metadata.is_file() || metadata.len() < LARGE_FILE_MIN_BYTES {
+      if !metadata.is_file()
+        || metadata.len() < LARGE_FILE_MIN_BYTES
+        || metadata.len() >= LARGE_FILE_SCAN_MIN_BYTES
+      {
         continue;
       }
 
@@ -392,6 +423,113 @@ fn overlaps_builtin_roots(path: &Path, roots: &[String]) -> bool {
   roots.iter().any(|root| {
     path_is_same_or_ancestor(root, &normalized) || path_is_same_or_ancestor(&normalized, root)
   })
+}
+
+fn large_file_risk(path: &Path, extension: Option<&str>) -> RiskLevel {
+  if matches!(
+    extension,
+    Some("tmp") | Some("log") | Some("dmp")
+  ) {
+    return RiskLevel::Safe;
+  }
+
+  let lower = path.to_string_lossy().to_lowercase();
+  if lower.split(['\\', '/']).any(|segment| {
+    matches!(
+      segment,
+      "temp" | "tmp" | "logs" | "log" | "cache" | "caches" | "crashdumps"
+    )
+  }) {
+    RiskLevel::Safe
+  } else {
+    RiskLevel::Caution
+  }
+}
+
+fn collect_large_file_scan(
+  root: &Path,
+  collector: &mut CandidateCollector,
+  cancel: &AtomicBool,
+) {
+  if !root.is_dir() {
+    return;
+  }
+
+  let mut stack = vec![root.to_path_buf()];
+  while let Some(directory) = stack.pop() {
+    if cancel.load(Ordering::Relaxed) {
+      return;
+    }
+
+    let Ok(entries) = fs::read_dir(&directory) else {
+      continue;
+    };
+
+    for entry in entries.flatten() {
+      if cancel.load(Ordering::Relaxed) {
+        return;
+      }
+
+      let path = entry.path();
+      let Ok(metadata) = entry.metadata() else {
+        continue;
+      };
+      if metadata_is_reparse_point(&metadata) {
+        continue;
+      }
+      if metadata.is_dir() {
+        stack.push(path);
+        continue;
+      }
+      if !metadata.is_file() || metadata.len() < LARGE_FILE_SCAN_MIN_BYTES {
+        continue;
+      }
+      if is_under_any(&path, &collector.builtin_roots) {
+        continue;
+      }
+
+      let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase());
+      let risk = large_file_risk(&path, extension.as_deref());
+      let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+      let modified = modified_millis(&metadata);
+      collector.push_with_risk(
+        &path,
+        name,
+        "file",
+        "大文件",
+        metadata.len(),
+        1,
+        modified,
+        extension,
+        Some(risk),
+      );
+    }
+  }
+}
+
+/// 用户目录中超过 500 MB 的独立文件。已经由内置清理规则覆盖的路径
+/// 交给规则项处理，不再重复出现在大文件列表里。
+pub fn scan_large_files_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, String> {
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
+  }
+
+  let profile = env_path("USERPROFILE").ok_or_else(|| "无法定位当前用户目录。".to_string())?;
+  let mut collector = CandidateCollector::new();
+  collect_large_file_scan(&profile, &mut collector, cancel);
+  if cancel.load(Ordering::Relaxed) {
+    return Err("SCAN_CANCELLED".into());
+  }
+
+  let mut files = collector.candidates;
+  files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  files.truncate(LARGE_FILE_SCAN_LIMIT);
+  Ok(files)
 }
 
 fn skip_large_directory_name(name: &str) -> bool {
@@ -660,6 +798,89 @@ pub fn candidate_ids(store: &CandidateStore, ids: &[String]) -> Result<Vec<AiCan
   Ok(result)
 }
 
+pub fn rule_tree_children(
+  store: &CandidateStore,
+  rule_id: &str,
+) -> Result<AiTreeChildren, String> {
+  let rule = find_rule(rule_id).ok_or_else(|| "清理规则不存在。".to_string())?;
+  let now = now_millis();
+  let mut items = Vec::new();
+
+  for path in expand_rule_paths(rule) {
+    if is_reparse_point(&path) {
+      continue;
+    }
+
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
+      continue;
+    };
+    if metadata_is_reparse_point(&metadata) {
+      continue;
+    }
+
+    let (kind, bytes, file_count, modified_at, extension) = if metadata.is_dir() {
+      let measured = measure_paths(&path, true);
+      let modified_at = if measured.newest_modified_at > 0 {
+        measured.newest_modified_at
+      } else {
+        modified_millis(&metadata)
+      };
+      (
+        "folder",
+        measured.bytes,
+        measured.file_count,
+        modified_at,
+        None,
+      )
+    } else if metadata.is_file() {
+      (
+        "file",
+        metadata.len(),
+        1,
+        modified_millis(&metadata),
+        path
+          .extension()
+          .map(|value| value.to_string_lossy().to_lowercase()),
+      )
+    } else {
+      continue;
+    };
+
+    let name = path
+      .file_name()
+      .map(|value| value.to_string_lossy().to_string())
+      .unwrap_or_else(|| path.to_string_lossy().to_string());
+    items.push(AiCandidate {
+      id: stable_id(&path),
+      name,
+      path: display_candidate_path(&path),
+      kind: kind.into(),
+      source: "清理规则".into(),
+      risk: None,
+      size_bytes: bytes,
+      file_count,
+      modified_at,
+      age_days: age_days(modified_at, now),
+      extension,
+    });
+  }
+
+  if items.is_empty() {
+    return Err("该规则当前没有匹配的实际路径。".into());
+  }
+
+  items.sort_by(|left, right| {
+    right
+      .size_bytes
+      .cmp(&left.size_bytes)
+      .then_with(|| left.name.cmp(&right.name))
+  });
+  let truncated = items.len() > TREE_CHILD_LIMIT;
+  items.truncate(TREE_CHILD_LIMIT);
+  store.upsert(items.clone());
+  Ok(AiTreeChildren { items, truncated })
+}
+
 fn ensure_safe_candidate(path: &Path) -> Result<(), String> {
   let profile = env_path("USERPROFILE").ok_or_else(|| "无法定位当前用户目录。".to_string())?;
 
@@ -711,7 +932,10 @@ pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeCh
   }
 
   let parent_path = Path::new(&parent.path);
-  ensure_safe_candidate(parent_path)?;
+  let rule_tree = parent.source == "清理规则" || parent.source == "规则树";
+  if !rule_tree {
+    ensure_safe_candidate(parent_path)?;
+  }
   let read =
     fs::read_dir(parent_path).map_err(|error| format!("无法读取目录 {}：{error}", parent.path))?;
   let now = now_millis();
@@ -777,7 +1001,8 @@ pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeCh
         name: name.clone(),
         path: display_candidate_path(path),
         kind: kind.into(),
-        source: "目录树".into(),
+        source: if rule_tree { "规则树" } else { "目录树" }.into(),
+        risk: None,
         size_bytes: bytes,
         file_count,
         modified_at,
@@ -959,6 +1184,38 @@ mod tests {
   }
 
   #[test]
+  fn large_file_risk_uses_directory_and_extension() {
+    assert_eq!(
+      large_file_risk(
+        Path::new(r"C:\Users\Example\Documents\logs\build.pdf"),
+        Some("pdf")
+      ),
+      RiskLevel::Safe
+    );
+    assert_eq!(
+      large_file_risk(
+        Path::new(r"C:\Users\Example\Downloads\installer.bin"),
+        Some("bin")
+      ),
+      RiskLevel::Caution
+    );
+    assert_eq!(
+      large_file_risk(
+        Path::new(r"C:\Users\Example\Videos\holiday.mp4"),
+        Some("mp4")
+      ),
+      RiskLevel::Caution
+    );
+    assert_eq!(
+      large_file_risk(
+        Path::new(r"C:\Users\Example\Downloads\crash.dmp"),
+        Some("dmp")
+      ),
+      RiskLevel::Safe
+    );
+  }
+
+  #[test]
   fn candidate_inside_user_profile_is_allowed() {
     if env_path("USERPROFILE").is_none() {
       return;
@@ -991,6 +1248,7 @@ mod tests {
       path: file.to_string_lossy().to_string(),
       kind: "file".into(),
       source: "测试".into(),
+      risk: None,
       size_bytes: 1234,
       file_count: 1,
       modified_at: now_millis(),
@@ -1081,6 +1339,7 @@ mod tests {
       path: root.to_string_lossy().to_string(),
       kind: "folder".into(),
       source: "大目录".into(),
+      risk: None,
       size_bytes: 1034,
       file_count: 2,
       modified_at: now_millis(),
@@ -1131,6 +1390,7 @@ mod tests {
         path: first.to_string_lossy().to_string(),
         kind: "directory".into(),
         source: "测试".into(),
+        risk: None,
         size_bytes: 768,
         file_count: 2,
         modified_at: now_millis(),
@@ -1143,6 +1403,7 @@ mod tests {
         path: second.to_string_lossy().to_string(),
         kind: "directory".into(),
         source: "测试".into(),
+        risk: None,
         size_bytes: 1024,
         file_count: 1,
         modified_at: now_millis(),

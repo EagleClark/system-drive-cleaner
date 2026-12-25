@@ -74,6 +74,8 @@ pub struct CleanupItem {
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
   pub items: Vec<CleanupItem>,
+  #[serde(default)]
+  pub large_files: Vec<AiCandidate>,
   pub total_bytes: u64,
   pub total_files: u64,
   pub scanned_at: u64,
@@ -153,6 +155,8 @@ pub struct AiCandidate {
   pub path: String,
   pub kind: String,
   pub source: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub risk: Option<RiskLevel>,
   pub size_bytes: u64,
   pub file_count: u64,
   pub modified_at: u64,

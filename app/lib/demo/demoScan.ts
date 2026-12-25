@@ -62,6 +62,19 @@ function initialItems(mode: ScanJobMode): ScanChecklistItem[] {
     }
   }
 
+  if (mode !== 'candidates') {
+    items.push({
+      key: 'large-files',
+      title: '扫描大文件',
+      group: 'large-files',
+      risk: null,
+      status: 'pending',
+      bytes: 0,
+      fileCount: 0,
+      durationMs: 0,
+    });
+  }
+
   if (mode !== 'rules') {
     items.push({
       key: 'ai-candidates',
@@ -88,6 +101,10 @@ function completeItem(item: ScanChecklistItem) {
       (sum, candidate) => sum + candidate.fileCount,
       0,
     );
+  } else if (item.group === 'large-files') {
+    const files = pendingReport?.largeFiles ?? [];
+    item.bytes = files.reduce((sum, candidate) => sum + candidate.sizeBytes, 0);
+    item.fileCount = files.length;
   } else {
     const reportItem = pendingReport?.items.find(
       (candidate) => candidate.ruleId === item.key,
@@ -111,9 +128,17 @@ function finishScan() {
     state.report = pendingReport;
   }
 
-  if (activeMode !== 'rules') {
-    state.candidates = pendingCandidates;
-  }
+  const previousCandidates = state.candidates ?? [];
+  const previousLargeFiles = state.report?.largeFiles ?? [];
+  const nextLargeFiles =
+    activeMode !== 'candidates'
+      ? (pendingReport?.largeFiles ?? [])
+      : previousLargeFiles;
+  const nextAiCandidates =
+    activeMode !== 'rules'
+      ? pendingCandidates.filter((candidate) => candidate.source !== '大文件')
+      : previousCandidates.filter((candidate) => candidate.source !== '大文件');
+  state.candidates = [...nextLargeFiles, ...nextAiCandidates];
   state.completedCount = state.totalCount;
 }
 

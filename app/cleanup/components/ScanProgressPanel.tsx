@@ -205,7 +205,9 @@ export function ScanProgressPanel() {
                   {item.group === 'rules' && item.risk ? (
                     <RiskBadge risk={item.risk} />
                   ) : (
-                    <span className="scan-item-group">AI 候选</span>
+                    <span className="scan-item-group">
+                      {item.group === 'large-files' ? '大文件' : 'AI 候选'}
+                    </span>
                   )}
                 </div>
                 <div className="scan-item-meta">
@@ -220,7 +222,11 @@ export function ScanProgressPanel() {
                   <>
                     <strong>
                       {scanStatus === 'completed' && candidatesLoaded
-                        ? `${formatCount(candidates.length)} 个候选`
+                        ? `${formatCount(
+                            candidates.filter(
+                              (candidate) => candidate.source !== '大文件',
+                            ).length,
+                          )} 个候选`
                         : '查找完成'}
                     </strong>
                     <span>{formatBytes(item.bytes)}</span>

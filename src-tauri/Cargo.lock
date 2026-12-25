@@ -3326,7 +3326,7 @@ dependencies = [
 
 [[package]]
 name = "system-drive-cleaner"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "glob",
  "rayon",

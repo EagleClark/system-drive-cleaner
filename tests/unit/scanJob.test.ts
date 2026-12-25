@@ -12,10 +12,10 @@ beforeEach(() => {
 });
 
 describe('演示模式扫描任务', () => {
-  it('完整扫描会逐项更新清单并给出清理建议与 AI 候选', async () => {
+  it('完整扫描会逐项更新清单并给出清理建议、大文件与 AI 候选', async () => {
     const initial = demoStartScan('full');
     expect(initial.status).toBe('running');
-    expect(initial.items).toHaveLength(CLEANUP_RULES.length + 1);
+    expect(initial.items).toHaveLength(CLEANUP_RULES.length + 2);
 
     await vi.waitFor(
       () => {
@@ -26,6 +26,7 @@ describe('演示模式扫描任务', () => {
 
     const completed = demoGetScanState();
     expect(completed.report).not.toBeNull();
+    expect(completed.report?.largeFiles.length).toBeGreaterThan(0);
     expect(completed.candidates).not.toBeNull();
     expect(completed.items.every((item) => item.status === 'done')).toBe(true);
   });
@@ -51,9 +52,10 @@ describe('演示模式扫描任务', () => {
     expect(demoGetScanState().report?.scannedAt).toBe(scannedAt);
   });
 
-  it('未开启 AI 研判时只生成清理建议清单', async () => {
+  it('未开启 AI 研判时仍扫描清理建议与大文件', async () => {
     const initial = demoStartScan('rules');
-    expect(initial.items).toHaveLength(CLEANUP_RULES.length);
+    expect(initial.items).toHaveLength(CLEANUP_RULES.length + 1);
+    expect(initial.items.some((item) => item.key === 'large-files')).toBe(true);
     expect(initial.items.some((item) => item.key === 'ai-candidates')).toBe(false);
 
     await vi.waitFor(
@@ -63,6 +65,7 @@ describe('演示模式扫描任务', () => {
       { timeout: 4_000 },
     );
     expect(demoGetScanState().report).not.toBeNull();
+    expect(demoGetScanState().report?.largeFiles.length).toBeGreaterThan(0);
   });
 
   it('可以中途停止扫描', async () => {

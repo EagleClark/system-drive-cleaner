@@ -147,6 +147,29 @@ function isSelectable(item: CleanupItem, isAdmin: boolean) {
   return item.cleanable && item.exists && (!item.requiresAdmin || isAdmin);
 }
 
+function defaultSelectedCandidateIds(candidates: AiCandidate[]) {
+  return candidates
+    .filter(
+      (candidate) =>
+        candidate.source === '大文件' && candidate.risk === 'safe',
+    )
+    .map((candidate) => candidate.id);
+}
+
+function mergeCandidates(
+  existing: AiCandidate[],
+  incoming: AiCandidate[],
+): AiCandidate[] {
+  const byId = new Map<string, AiCandidate>();
+  for (const candidate of existing) {
+    byId.set(candidate.id, candidate);
+  }
+  for (const candidate of incoming) {
+    byId.set(candidate.id, candidate);
+  }
+  return Array.from(byId.values());
+}
+
 function findItem(report: ScanReport | null, ruleId: string) {
   return report?.items.find((item) => item.ruleId === ruleId);
 }
@@ -318,6 +341,19 @@ function applyRuleCleanResult(report: ScanReport, result: CleanResult): ScanRepo
   };
 }
 
+function removeLargeFiles(
+  report: ScanReport,
+  ids: Set<string>,
+): ScanReport {
+  if (ids.size === 0 || report.largeFiles.length === 0) {
+    return report;
+  }
+  return {
+    ...report,
+    largeFiles: report.largeFiles.filter((candidate) => !ids.has(candidate.id)),
+  };
+}
+
 function delay(ms: number) {
   return new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
@@ -370,17 +406,21 @@ function applyScanSnapshot(
       );
     }
 
-    if (snapshot.mode !== 'rules' && snapshot.candidates) {
+    if (snapshot.candidates) {
       const verdicts = options.preserveVerdicts ? current.verdicts : {};
-      const split = splitIgnoredCandidates(
+      const merged = mergeCandidates(
         snapshot.candidates,
+        snapshot.report?.largeFiles ?? [],
+      );
+      const split = splitIgnoredCandidates(
+        merged,
         current.ignoredCandidates,
       );
       const available = new Set(split.visible.map((candidate) => candidate.id));
       next.candidates = split.visible;
       next.ignoredCandidates = split.ignored;
       next.candidatesLoaded = true;
-      next.selectedCandidateIds = [];
+      next.selectedCandidateIds = defaultSelectedCandidateIds(split.visible);
       next.verdicts = Object.fromEntries(
         Object.entries(verdicts).filter(([id]) => available.has(id)),
       );
@@ -405,7 +445,7 @@ function applyScanSnapshot(
       persistReport(state.report, state.appInfo);
     }
     persistRuleVerdicts(state.appInfo, state.ruleVerdicts);
-    if (snapshot.mode !== 'rules' && snapshot.candidates) {
+    if (snapshot.candidates) {
       persistCandidates(state.appInfo, state.candidates, state.verdicts);
       writeIgnoredCandidates(state.ignoredCandidates);
     }
@@ -534,6 +574,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           }
         }
 
+        if (report?.largeFiles?.length) {
+          candidates = mergeCandidates(candidates, report.largeFiles);
+          candidatesLoaded = true;
+        }
         const split = splitIgnoredCandidates(candidates, ignoredCandidates);
         candidates = split.visible;
         ignoredCandidates = split.ignored;
@@ -558,6 +602,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           ruleVerdicts,
           candidatesLoaded,
           selectedRuleIds: report ? defaultSelectedRuleIds(report) : [],
+          selectedCandidateIds: defaultSelectedCandidateIds(candidates),
           ready: true,
           isDesktop: isTauriRuntime(),
           error: null,
@@ -826,9 +871,15 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const selectedCandidateIds = state.selectedCandidateIds.filter(
       (id) => !removed.has(id),
     );
+    const report = state.report
+      ? removeLargeFiles(state.report, removed)
+      : state.report;
 
-    set({ candidates, verdicts, selectedCandidateIds });
+    set({ candidates, verdicts, selectedCandidateIds, report });
     persistCandidates(state.appInfo, candidates, verdicts);
+    if (report) {
+      persistReport(report, state.appInfo);
+    }
   },
   analyzeAll: async (config) => {
     if (get().analyzing) {
@@ -942,43 +993,30 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
-    const report = get().report;
-    const ruleCandidates = (report?.items ?? []).map(ruleAiCandidate);
     const candidateIds = get()
       .candidates.filter(
         (candidate) =>
-          candidate.kind !== 'folder' && candidate.source !== '目录树',
+          candidate.kind === 'file' &&
+          candidate.source !== '目录树' &&
+          candidate.source !== '规则树' &&
+          candidate.source !== '清理规则',
       )
       .map((candidate) => candidate.id);
-    if (ruleCandidates.length === 0 && candidateIds.length === 0) {
-      set({ error: '没有可研判的项目。' });
+    if (candidateIds.length === 0) {
+      set({ error: '没有可研判的单文件候选。' });
       return null;
     }
 
     set({ analyzing: true, error: null });
 
     try {
-      const verdicts: AiVerdict[] = [];
-      if (ruleCandidates.length > 0) {
-        const ruleVerdicts = await apiLlmAnalyzeItems(config, ruleCandidates);
-        const mergedRules = { ...get().ruleVerdicts };
-        for (const verdict of ruleVerdicts) {
-          mergedRules[verdict.id] = verdict;
-        }
-        set({ ruleVerdicts: mergedRules });
-        persistRuleVerdicts(get().appInfo, mergedRules);
-        verdicts.push(...ruleVerdicts);
+      const verdicts = await apiLlmAnalyze(config, candidateIds);
+      const mergedCandidates = { ...get().verdicts };
+      for (const verdict of verdicts) {
+        mergedCandidates[verdict.id] = verdict;
       }
-      if (candidateIds.length > 0) {
-        const candidateVerdicts = await apiLlmAnalyze(config, candidateIds);
-        const mergedCandidates = { ...get().verdicts };
-        for (const verdict of candidateVerdicts) {
-          mergedCandidates[verdict.id] = verdict;
-        }
-        set({ verdicts: mergedCandidates });
-        persistCandidates(get().appInfo, get().candidates, mergedCandidates);
-        verdicts.push(...candidateVerdicts);
-      }
+      set({ verdicts: mergedCandidates });
+      persistCandidates(get().appInfo, get().candidates, mergedCandidates);
       return verdicts;
     } catch (error) {
       set({ error: getErrorMessage(error) });
@@ -1064,9 +1102,15 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           ),
           selectedCandidateIds: [],
           verdicts,
+          report: state.report
+            ? removeLargeFiles(state.report, removed)
+            : state.report,
         };
       });
       persistCandidates(get().appInfo, get().candidates, get().verdicts);
+      if (get().report) {
+        persistReport(get().report!, get().appInfo);
+      }
 
       const [driveResult, historyResult] = await Promise.allSettled([
         apiGetDriveInfo(),
@@ -1110,9 +1154,13 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         mode === 'permanent',
       );
       const current = get();
+      const candidateSet = new Set(candidateIds);
 
       if (current.report) {
-        const updated = applyRuleCleanResult(current.report, result);
+        const updated = removeLargeFiles(
+          applyRuleCleanResult(current.report, result),
+          candidateSet,
+        );
         const cleanedRuleIds = new Set(
           result.items
             .filter(
@@ -1133,7 +1181,6 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         persistRuleVerdicts(current.appInfo, ruleVerdicts);
       }
 
-      const candidateSet = new Set(candidateIds);
       set((previous) => {
         const verdicts = { ...previous.verdicts };
         for (const id of candidateIds) {

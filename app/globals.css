@@ -2523,6 +2523,53 @@ summary:focus-visible {
   font-size: 11px;
 }
 
+.cleanup-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.cleanup-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  transition:
+    color 0.16s ease,
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.cleanup-filter:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.cleanup-filter.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.cleanup-filter span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.cleanup-filter:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .tree-review {
   display: flex;
   flex-direction: column;

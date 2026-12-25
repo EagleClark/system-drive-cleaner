@@ -8,6 +8,7 @@ import {
   demoCleanRules,
   demoClearHistory,
   demoHistory,
+  demoRuleTreeChildren,
   demoTreeChildren,
   demoVerdicts,
   demoVerdictsForAny,
@@ -155,6 +156,13 @@ export async function apiLlmModels(config: LlmConfig): Promise<string[]> {
 export async function apiTreeChildren(
   parentId: string,
 ): Promise<AiTreeChildren> {
+  if (parentId.startsWith('rule-tree:')) {
+    const ruleId = parentId.slice('rule-tree:'.length);
+    if (isTauriRuntime()) {
+      return invokeDesktop<AiTreeChildren>('ai_rule_tree_children', { ruleId });
+    }
+    return demoRuleTreeChildren(ruleId);
+  }
   if (isTauriRuntime()) {
     return invokeDesktop<AiTreeChildren>('ai_tree_children', { parentId });
   }
