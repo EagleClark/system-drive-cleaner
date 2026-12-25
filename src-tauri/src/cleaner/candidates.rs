@@ -1,4 +1,4 @@
-use crate::cleaner::clean::{delete_tree, FailureSink};
+use crate::cleaner::clean::{clean_rule_tree_path, delete_tree, FailureSink};
 use crate::cleaner::platform::{
   env_path, is_critical_or_ancestor, is_reparse_point, is_within, metadata_is_reparse_point,
   modified_millis, normalize_for_compare, normalize_lexical, now_millis, path_is_same_or_ancestor,
@@ -1155,6 +1155,80 @@ pub fn clean_candidates(
   })
 }
 
+pub fn clean_rule_tree_candidates(
+  store: &CandidateStore,
+  ids: &[String],
+  permanent: bool,
+) -> Result<CleanResult, String> {
+  let candidates = candidate_ids(store, ids)?;
+  let mut items = Vec::with_capacity(candidates.len());
+  let mut messages = Vec::new();
+  let mut total_bytes = 0u64;
+  let mut total_files = 0u64;
+  let mut total_failures = 0u64;
+
+  for candidate in &candidates {
+    let path = Path::new(&candidate.path);
+    let mut failures = FailureSink::new();
+    let mut item_bytes = 0u64;
+    let mut item_files = 0u64;
+
+    if !matches!(candidate.source.as_str(), "清理规则" | "规则树") {
+      failures.record("该节点不是规则类别树节点，已拒绝清理。".into());
+    } else {
+      let rule = all_rules().iter().find(|rule| {
+        rule.cleanable
+          && !matches!(rule.method, CleanMethod::Manual | CleanMethod::RecycleBin)
+          && expand_rule_paths(rule).iter().any(|root| {
+            let path_normalized = normalize_for_compare(path);
+            let root_normalized = normalize_for_compare(root);
+            path_normalized == root_normalized || is_within(path, root)
+          })
+      });
+
+      match rule {
+        Some(rule) => match clean_rule_tree_path(rule, path, permanent) {
+          Ok((bytes, files, path_messages, failed_count)) => {
+            item_bytes = bytes;
+            item_files = files;
+            failures.count = failed_count;
+            failures.messages.extend(path_messages);
+          }
+          Err(error) => failures.record(error),
+        },
+        None => failures.record(format!(
+          "{} 不在可清理的规则路径内。",
+          candidate.path
+        )),
+      }
+    }
+
+    total_bytes = total_bytes.saturating_add(item_bytes);
+    total_files = total_files.saturating_add(item_files);
+    total_failures = total_failures.saturating_add(failures.count);
+    messages.extend(failures.messages);
+    items.push(CleanedItemResult {
+      id: candidate.id.clone(),
+      title: candidate.name.clone(),
+      bytes: item_bytes,
+      file_count: item_files,
+      failed_count: failures.count,
+      mode: if permanent { "permanent" } else { "recycle" }.into(),
+    });
+  }
+
+  store.remove(ids);
+
+  Ok(CleanResult {
+    bytes: total_bytes,
+    file_count: total_files,
+    failed_count: total_failures,
+    messages: messages.into_iter().take(40).collect(),
+    items,
+    history_id: 0,
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1263,6 +1337,40 @@ mod tests {
     assert_eq!(result.file_count, 1);
     assert_eq!(result.failed_count, 0);
     assert!(store.find(&["cand-test".to_string()]).is_empty());
+  }
+
+  #[test]
+  fn rule_tree_cleanup_removes_a_node_inside_a_rule_path() {
+    let root = test_temp_path("rule-tree-clean");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("nested").join("data.bin"), vec![9u8; 256]).unwrap();
+
+    let store = CandidateStore::default();
+    store.replace(vec![AiCandidate {
+      id: "rule-tree-node".into(),
+      name: root
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default(),
+      path: root.to_string_lossy().to_string(),
+      kind: "folder".into(),
+      source: "规则树".into(),
+      risk: None,
+      size_bytes: 256,
+      file_count: 1,
+      modified_at: now_millis(),
+      age_days: 0,
+      extension: None,
+    }]);
+
+    let result = clean_rule_tree_candidates(&store, &["rule-tree-node".into()], true).unwrap();
+
+    assert!(!root.exists());
+    assert_eq!(result.bytes, 256);
+    assert_eq!(result.file_count, 1);
+    assert_eq!(result.failed_count, 0);
+    assert!(store.find(&["rule-tree-node".into()]).is_empty());
+    let _ = fs::remove_dir_all(root);
   }
 
   #[test]

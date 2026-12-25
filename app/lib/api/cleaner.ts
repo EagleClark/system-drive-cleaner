@@ -5,6 +5,7 @@ import {
   DEMO_MODELS,
   demoCleanCandidates,
   demoCleanItems,
+  demoCleanRuleTreeCandidates,
   demoCleanRules,
   demoClearHistory,
   demoHistory,
@@ -98,6 +99,19 @@ export async function apiCleanCandidates(
   return demoCleanCandidates(candidateIds, permanent);
 }
 
+export async function apiCleanRuleTreeCandidates(
+  candidateIds: string[],
+  permanent: boolean,
+): Promise<CleanResult> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<CleanResult>('clean_rule_tree_candidates', {
+      candidateIds,
+      permanent,
+    });
+  }
+  return demoCleanRuleTreeCandidates(candidateIds, permanent);
+}
+
 export async function apiCleanItems(
   ruleIds: string[],
   candidateIds: string[],
@@ -137,6 +151,12 @@ export async function apiLlmAnalyzeItems(
     });
   }
   return demoVerdictsForAny(candidates.map((candidate) => candidate.id));
+}
+
+export async function apiCancelLlmAnalyze(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeDesktop<void>('cancel_llm_analyze');
+  }
 }
 
 export async function apiLlmTest(config: LlmConfig): Promise<string> {

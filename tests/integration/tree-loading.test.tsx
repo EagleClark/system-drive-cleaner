@@ -5,6 +5,7 @@ import { TreeReviewModal } from '@/app/ai-review/components/TreeReviewModal';
 import { apiLlmAnalyze, apiTreeChildren } from '@/app/lib/api/cleaner';
 import { demoCandidates, demoTreeChildren } from '@/app/lib/demo/demoData';
 import { useLlm } from '@/app/lib/store/llm';
+import { useCleanup } from '@/app/lib/store/cleanup';
 import type { AiVerdict } from '@/app/lib/types';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
@@ -139,5 +140,69 @@ describe('目录树 AI 研判加载状态', () => {
 
     await user.click(screen.getByTestId('tree-select-demo-cand-8'));
     expect(screen.getByTestId('tree-select-demo-tree-hf')).not.toBeChecked();
+  });
+
+  it('关闭目录树后重新打开仍保留已完成的研判结论', async () => {
+    const user = userEvent.setup();
+    mockedAnalyze.mockResolvedValue([
+      {
+        id: 'demo-tree-hf',
+        verdict: 'delete',
+        confidence: 0.9,
+        reason: '旧模型缓存',
+        risk: 'medium',
+      },
+    ]);
+    const root = demoCandidates().find(
+      (candidate) => candidate.id === 'demo-cand-8',
+    );
+    const first = renderWithAntd(
+      <TreeReviewModal root={root!} onClose={() => undefined} />,
+    );
+
+    await screen.findByTestId('tree-node-demo-tree-hf');
+    await user.click(screen.getByTestId('tree-analyze-demo-cand-8'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tree-node-demo-tree-hf')).toHaveTextContent(
+        '建议清理',
+      );
+    });
+
+    first.unmount();
+    renderWithAntd(<TreeReviewModal root={root!} onClose={() => undefined} />);
+    await screen.findByTestId('tree-node-demo-tree-hf');
+    expect(screen.getByTestId('tree-node-demo-tree-hf')).toHaveTextContent(
+      '建议清理',
+    );
+  });
+
+  it('目录树研判期间可以停止', async () => {
+    const user = userEvent.setup();
+    let resolveAnalyze: (verdicts: AiVerdict[]) => void = () => {};
+    const pending = new Promise<AiVerdict[]>((resolve) => {
+      resolveAnalyze = resolve;
+    });
+    mockedAnalyze.mockReturnValueOnce(pending);
+    const root = demoCandidates().find(
+      (candidate) => candidate.id === 'demo-cand-8',
+    );
+    renderWithAntd(
+      <TreeReviewModal root={root!} onClose={() => undefined} />,
+    );
+
+    await screen.findByTestId('tree-node-demo-tree-hf');
+    await user.click(screen.getByTestId('tree-analyze-demo-cand-8'));
+    await screen.findByTestId('tree-ai-stop');
+    await user.click(screen.getByTestId('tree-ai-stop'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('tree-ai-loading')).not.toBeInTheDocument();
+    });
+    expect(useCleanup.getState().analyzing).toBe(false);
+
+    await act(async () => {
+      resolveAnalyze([]);
+      await pending;
+    });
   });
 });

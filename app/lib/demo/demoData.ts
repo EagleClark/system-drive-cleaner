@@ -81,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'DriveTidy',
-  version: '0.11.0',
+  version: '0.11.1',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -817,6 +817,14 @@ export function demoCleanCandidates(
 ): CleanResult {
   const result = cleanDemoCandidatesResult(candidateIds, permanent);
   return { ...result, historyId: appendDemoHistory('ai', result) };
+}
+
+export function demoCleanRuleTreeCandidates(
+  candidateIds: string[],
+  permanent: boolean,
+): CleanResult {
+  const result = cleanDemoCandidatesResult(candidateIds, permanent);
+  return { ...result, historyId: appendDemoHistory('rules', result) };
 }
 
 export function demoCleanItems(

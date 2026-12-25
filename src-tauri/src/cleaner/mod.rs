@@ -135,6 +135,27 @@ pub async fn clean_candidates(
 }
 
 #[tauri::command]
+pub async fn clean_rule_tree_candidates(
+  app: AppHandle,
+  candidate_ids: Vec<String>,
+  permanent: bool,
+) -> Result<CleanResult, String> {
+  let task_app = app.clone();
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let store = task_app.state::<CandidateStore>();
+    let manager = task_app.state::<ScanManager>().inner().clone();
+    let mut result =
+      candidates::clean_rule_tree_candidates(&store, &candidate_ids, permanent)?;
+    record_history("rules", &mut result);
+    manager.remove_candidates(&candidate_ids);
+    Ok::<CleanResult, String>(result)
+  })
+  .await
+  .map_err(|error| format!("清理任务失败：{error}"))?
+}
+
+#[tauri::command]
 pub async fn clean_items(
   app: AppHandle,
   manager: State<'_, ScanManager>,
@@ -215,6 +236,11 @@ pub async fn llm_analyze_items(
   candidates: Vec<AiCandidate>,
 ) -> Result<Vec<AiVerdict>, String> {
   llm::analyze(&config, &candidates).await
+}
+
+#[tauri::command]
+pub fn cancel_llm_analyze() {
+  llm::cancel_analysis();
 }
 
 #[tauri::command]

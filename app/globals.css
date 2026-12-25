@@ -2684,6 +2684,11 @@ summary:focus-visible {
   line-height: 1.55;
 }
 
+.tree-ai-loading > .ant-btn {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .tree-scroll {
   max-height: 48vh;
   min-height: 140px;

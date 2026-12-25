@@ -93,6 +93,7 @@ export default function CleanupPage() {
   const analyzing = useCleanup((state) => state.analyzing);
   const analyzeCandidates = useCleanup((state) => state.analyzeCandidates);
   const analyzeAllUnified = useCleanup((state) => state.analyzeAllUnified);
+  const cancelAnalyze = useCleanup((state) => state.cancelAnalyze);
 
   const llmConfig = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
@@ -107,6 +108,7 @@ export default function CleanupPage() {
   const [processing, setProcessing] = useState(false);
   const [ignoredOpen, setIgnoredOpen] = useState(false);
   const [treeRoot, setTreeRoot] = useState<AiCandidate | null>(null);
+  const [treeReviewOnly, setTreeReviewOnly] = useState(false);
   const [analyzingTarget, setAnalyzingTarget] = useState<string | null>(null);
   const [filter, setFilter] = useState<CleanupFilter>('all');
 
@@ -373,6 +375,7 @@ export default function CleanupPage() {
   const openCandidateTree = (candidateId: string) => {
     const root = mainCandidates.find((candidate) => candidate.id === candidateId);
     if (root) {
+      setTreeReviewOnly(false);
       setTreeRoot(root);
     }
   };
@@ -382,6 +385,7 @@ export default function CleanupPage() {
       item.paths.length === 1
         ? item.paths[0]
         : `规则类别 · ${item.paths.length} 个实际路径`;
+    setTreeReviewOnly(item.method === 'recycle_bin');
     setTreeRoot({
       id: `rule-tree:${item.ruleId}`,
       name: item.title,
@@ -407,6 +411,7 @@ export default function CleanupPage() {
   const handleAnalyzeCandidate = async (candidateId: string) => {
     const candidate = mainCandidates.find((item) => item.id === candidateId);
     if (candidate?.kind === 'folder') {
+      setTreeReviewOnly(false);
       setTreeRoot(candidate);
       return;
     }
@@ -444,6 +449,12 @@ export default function CleanupPage() {
     } else {
       showAnalyzeError();
     }
+  };
+
+  const handleCancelAnalyze = () => {
+    cancelAnalyze();
+    setAnalyzingTarget(null);
+    message.info('已停止 AI 研判，已完成的结论会保留。');
   };
 
   const handleIgnoreCandidate = (candidateId: string) => {
@@ -488,6 +499,15 @@ export default function CleanupPage() {
           <span className="cleanup-ai-progress" role="status">
             <LoadingOutlined spin /> AI 正在研判…
           </span>
+        ) : null}
+        {analyzing ? (
+          <Button
+            danger
+            onClick={handleCancelAnalyze}
+            data-testid="cleanup-ai-stop"
+          >
+            停止研判
+          </Button>
         ) : null}
         {aiActive ? (
           <Button
@@ -839,7 +859,7 @@ export default function CleanupPage() {
         <TreeReviewModal
           key={treeRoot.id}
           root={treeRoot}
-          reviewOnly={treeRoot.source === '清理规则'}
+          reviewOnly={treeReviewOnly}
           onClose={() => setTreeRoot(null)}
         />
       ) : null}

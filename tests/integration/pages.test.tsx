@@ -135,7 +135,7 @@ describe('清理建议', () => {
     expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
     expect(screen.getByTestId('tree-node-rule-tree:npm-cache')).toBeInTheDocument();
     expect(screen.queryByTestId('tree-select-rule-tree:npm-cache')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('tree-clean-selected')).not.toBeInTheDocument();
+    expect(screen.getByTestId('tree-clean-selected')).toBeInTheDocument();
 
     await waitFor(
       () => {
@@ -145,6 +145,9 @@ describe('清理建议', () => {
       },
       { timeout: 3_000 },
     );
+    expect(
+      screen.getByTestId('tree-select-demo-rule-npm-cache-0'),
+    ).toBeInTheDocument();
     await user.click(screen.getByTestId('tree-analyze-rule-tree:npm-cache'));
     await waitFor(
       () => {
@@ -154,6 +157,60 @@ describe('清理建议', () => {
       },
       { timeout: 3_000 },
     );
+    await user.click(screen.getByTestId('tree-close'));
+  });
+
+  it('规则类别树的节点可以勾选并清理', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<CleanupPage />);
+
+    await user.click(screen.getByTestId('rule-tree-npm-cache'));
+    expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(
+          screen.getByTestId('tree-node-demo-rule-npm-cache-0'),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+
+    await user.click(screen.getByTestId('tree-select-demo-rule-npm-cache-0'));
+    await user.click(screen.getByTestId('tree-clean-selected'));
+    await user.click(await screen.findByTestId('confirm-ack'));
+    await user.click(screen.getByTestId('confirm-clean'));
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('clean-result')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+    expect(
+      screen.queryByTestId('tree-node-demo-rule-npm-cache-0'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('回收站类别树保持只读，避免误删回收站目录', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<CleanupPage />);
+
+    await user.click(screen.getByTestId('rule-tree-recycle-bin'));
+    expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(
+          screen.getByTestId('tree-node-demo-rule-recycle-bin-0'),
+        ).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+    expect(
+      screen.queryByTestId('tree-select-demo-rule-recycle-bin-0'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('tree-clean-selected'),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByTestId('tree-close'));
   });
 

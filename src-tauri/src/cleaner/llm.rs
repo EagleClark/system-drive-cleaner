@@ -3,7 +3,9 @@ use crate::cleaner::types::{AiCandidate, AiVerdict, LlmConfig};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use std::time::Duration;
+use tokio::sync::watch;
 
 const CANDIDATES_PER_REQUEST: usize = 8;
 const MAX_OUTPUT_TOKENS: u32 = 4096;
@@ -14,6 +16,34 @@ const PROTOCOL_GEMINI: &str = "gemini";
 const PROTOCOL_OLLAMA: &str = "ollama";
 
 const SYSTEM_PROMPT: &str = include_str!("../../../shared/llm-system-prompt.txt");
+
+static ANALYSIS_CANCEL: OnceLock<watch::Sender<bool>> = OnceLock::new();
+
+fn analysis_cancel_channel() -> &'static watch::Sender<bool> {
+  ANALYSIS_CANCEL.get_or_init(|| watch::channel(false).0)
+}
+
+pub fn cancel_analysis() {
+  let _ = analysis_cancel_channel().send(true);
+}
+
+fn reset_analysis_cancel() {
+  let _ = analysis_cancel_channel().send(false);
+}
+
+fn analysis_cancelled() -> bool {
+  *analysis_cancel_channel().borrow()
+}
+
+async fn wait_for_cancel(mut receiver: watch::Receiver<bool>) {
+  while !*receiver.borrow() {
+    if receiver.changed().await.is_err() {
+      return;
+    }
+  }
+}
+
+const CANCELLED_MESSAGE: &str = "已停止 AI 研判。";
 
 fn protocol_name(config: &LlmConfig) -> Result<&'static str, String> {
   match config.protocol.trim().to_lowercase().as_str() {
@@ -545,6 +575,7 @@ async fn request_completion(
   messages: Vec<Value>,
   max_tokens: u32,
   json_output: bool,
+  cancellable: bool,
 ) -> Result<String, String> {
   let protocol = protocol_name(config)?;
   let system = messages
@@ -652,10 +683,26 @@ async fn request_completion(
     }),
   };
 
-  let response = request_headers(client.post(url).json(&body), config, protocol)
-    .send()
-    .await
-    .map_err(|error| format!("无法连接 LLM 接口：{error}"))?;
+  let request = request_headers(client.post(url).json(&body), config, protocol);
+  let response = if cancellable {
+    let receiver = analysis_cancel_channel().subscribe();
+    if *receiver.borrow() {
+      return Err(CANCELLED_MESSAGE.into());
+    }
+    tokio::select! {
+      result = request.send() => result.map_err(|error| format!("无法连接 LLM 接口：{error}"))?,
+      _ = wait_for_cancel(receiver) => return Err(CANCELLED_MESSAGE.into()),
+    }
+  } else {
+    request
+      .send()
+      .await
+      .map_err(|error| format!("无法连接 LLM 接口：{error}"))?
+  };
+
+  if cancellable && analysis_cancelled() {
+    return Err(CANCELLED_MESSAGE.into());
+  }
 
   if !response.status().is_success() {
     return Err(response_error(response).await);
@@ -676,6 +723,10 @@ async fn request_completion(
     }
     .to_string()
   })?;
+
+  if cancellable && analysis_cancelled() {
+    return Err(CANCELLED_MESSAGE.into());
+  }
 
   Ok(content)
 }
@@ -698,6 +749,7 @@ async fn analyze_chunk(
     vec![system.clone(), user.clone()],
     MAX_OUTPUT_TOKENS,
     true,
+    true,
   )
   .await?;
 
@@ -719,7 +771,7 @@ async fn analyze_chunk(
         ]
       };
       let content =
-        request_completion(client, url, config, messages, MAX_OUTPUT_TOKENS, true).await?;
+        request_completion(client, url, config, messages, MAX_OUTPUT_TOKENS, true, true).await?;
       parse_verdicts(&content, candidates)
         .map_err(|second_error| format!("{first_error}（已自动重试；{second_error}）"))
     }
@@ -730,6 +782,7 @@ pub async fn analyze(
   config: &LlmConfig,
   candidates: &[AiCandidate],
 ) -> Result<Vec<AiVerdict>, String> {
+  reset_analysis_cancel();
   if candidates.is_empty() {
     return Err("没有待研判的候选项。".into());
   }
@@ -743,6 +796,9 @@ pub async fn analyze(
   let mut by_id: HashMap<String, AiVerdict> = HashMap::new();
 
   for chunk in candidates.chunks(CANDIDATES_PER_REQUEST) {
+    if analysis_cancelled() {
+      return Err(CANCELLED_MESSAGE.into());
+    }
     let verdicts = analyze_chunk(&client, &url, config, chunk).await?;
     for verdict in verdicts {
       by_id.entry(verdict.id.clone()).or_insert(verdict);
@@ -852,6 +908,7 @@ pub async fn test_connection(config: &LlmConfig) -> Result<String, String> {
     config,
     vec![json!({ "role": "user", "content": "只回复 OK" })],
     8,
+    false,
     false,
   )
   .await?;
@@ -999,6 +1056,7 @@ mod tests {
     );
     assert!(chat_url(&openai_config("ftp://example.com")).is_err());
   }
+
 
   #[test]
   fn parses_fenced_json_and_filters_unknown_ids() {

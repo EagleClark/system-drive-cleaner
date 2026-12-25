@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   apiCancelScan,
+  apiCancelLlmAnalyze,
   apiCleanCandidates,
   apiCleanItems,
   apiCleanRules,
@@ -103,6 +104,11 @@ interface CleanupState {
     candidateIds: string[],
   ) => Promise<AiVerdict[] | null>;
   analyzeAllUnified: (config: LlmConfig) => Promise<AiVerdict[] | null>;
+  analyzeTreeCandidates: (
+    config: LlmConfig,
+    candidateIds: string[],
+  ) => Promise<AiVerdict[] | null>;
+  cancelAnalyze: () => void;
   cleanRules: (mode: CleanTransport) => Promise<CleanResult>;
   cleanCandidates: (mode: CleanTransport) => Promise<CleanResult>;
   cleanSelection: (mode: CleanTransport) => Promise<CleanResult>;
@@ -113,6 +119,7 @@ interface CleanupState {
 let bootstrapPromise: Promise<void> | null = null;
 let cancelRequested = false;
 let scanPollGeneration = 0;
+let analysisGeneration = 0;
 const IGNORED_CANDIDATES_KEY = 'drivetidy-ignored-candidates';
 
 const DATA_RESET = {
@@ -551,7 +558,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           : null;
         let candidates = cachedCandidates?.candidates ?? [];
         let ignoredCandidates = readIgnoredCandidates();
-        let verdicts = cachedCandidates?.verdicts ?? {};
+        const verdicts = cachedCandidates?.verdicts ?? {};
         let candidatesLoaded = Boolean(cachedCandidates);
 
         // 后端仍有当前进程的扫描任务时，它比页面缓存更新。
@@ -581,10 +588,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         const split = splitIgnoredCandidates(candidates, ignoredCandidates);
         candidates = split.visible;
         ignoredCandidates = split.ignored;
-        const visibleIds = new Set(candidates.map((candidate) => candidate.id));
-        verdicts = Object.fromEntries(
-          Object.entries(verdicts).filter(([id]) => visibleIds.has(id)),
-        );
+        // 保留目录树节点和规则类别树的研判结论；重新展开后仍能恢复。
         const ruleIds = new Set(report?.items.map((item) => item.ruleId) ?? []);
         const ruleVerdicts = Object.fromEntries(
           Object.entries(cachedRuleVerdicts).filter(([id]) => ruleIds.has(id)),
@@ -904,10 +908,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
+    const generation = ++analysisGeneration;
     set({ analyzing: true, error: null });
 
     try {
       const verdicts = await apiLlmAnalyze(config, ids);
+      if (generation !== analysisGeneration) {
+        return null;
+      }
       const merged = { ...get().verdicts };
       for (const verdict of verdicts) {
         merged[verdict.id] = verdict;
@@ -916,10 +924,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       persistCandidates(get().appInfo, get().candidates, merged);
       return verdicts;
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      if (generation === analysisGeneration) {
+        set({ error: getErrorMessage(error) });
+      }
       return null;
     } finally {
-      set({ analyzing: false });
+      if (generation === analysisGeneration) {
+        set({ analyzing: false });
+      }
     }
   },
   analyzeRuleItems: async (config, ruleIds) => {
@@ -934,6 +946,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
+    const generation = ++analysisGeneration;
     set({ analyzing: true, error: null });
 
     try {
@@ -941,6 +954,9 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         config,
         items.map(ruleAiCandidate),
       );
+      if (generation !== analysisGeneration) {
+        return null;
+      }
       const merged = { ...get().ruleVerdicts };
       for (const verdict of verdicts) {
         merged[verdict.id] = verdict;
@@ -949,10 +965,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       persistRuleVerdicts(get().appInfo, merged);
       return verdicts;
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      if (generation === analysisGeneration) {
+        set({ error: getErrorMessage(error) });
+      }
       return null;
     } finally {
-      set({ analyzing: false });
+      if (generation === analysisGeneration) {
+        set({ analyzing: false });
+      }
     }
   },
   analyzeCandidates: async (config, candidateIds) => {
@@ -970,10 +990,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
+    const generation = ++analysisGeneration;
     set({ analyzing: true, error: null });
 
     try {
       const verdicts = await apiLlmAnalyze(config, ids);
+      if (generation !== analysisGeneration) {
+        return null;
+      }
       const merged = { ...get().verdicts };
       for (const verdict of verdicts) {
         merged[verdict.id] = verdict;
@@ -982,10 +1006,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       persistCandidates(get().appInfo, get().candidates, merged);
       return verdicts;
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      if (generation === analysisGeneration) {
+        set({ error: getErrorMessage(error) });
+      }
       return null;
     } finally {
-      set({ analyzing: false });
+      if (generation === analysisGeneration) {
+        set({ analyzing: false });
+      }
     }
   },
   analyzeAllUnified: async (config) => {
@@ -1007,10 +1035,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
+    const generation = ++analysisGeneration;
     set({ analyzing: true, error: null });
 
     try {
       const verdicts = await apiLlmAnalyze(config, candidateIds);
+      if (generation !== analysisGeneration) {
+        return null;
+      }
       const mergedCandidates = { ...get().verdicts };
       for (const verdict of verdicts) {
         mergedCandidates[verdict.id] = verdict;
@@ -1019,11 +1051,61 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       persistCandidates(get().appInfo, get().candidates, mergedCandidates);
       return verdicts;
     } catch (error) {
-      set({ error: getErrorMessage(error) });
+      if (generation === analysisGeneration) {
+        set({ error: getErrorMessage(error) });
+      }
       return null;
     } finally {
-      set({ analyzing: false });
+      if (generation === analysisGeneration) {
+        set({ analyzing: false });
+      }
     }
+  },
+  analyzeTreeCandidates: async (config, candidateIds) => {
+    if (get().analyzing) {
+      return null;
+    }
+
+    const ids = Array.from(new Set(candidateIds));
+    if (ids.length === 0) {
+      return null;
+    }
+
+    const generation = ++analysisGeneration;
+    set({ analyzing: true, error: null });
+
+    try {
+      const verdicts = await apiLlmAnalyze(config, ids);
+      if (generation !== analysisGeneration) {
+        return null;
+      }
+      const merged = { ...get().verdicts };
+      for (const verdict of verdicts) {
+        merged[verdict.id] = verdict;
+      }
+      set({ verdicts: merged });
+      persistCandidates(get().appInfo, get().candidates, merged);
+      return verdicts;
+    } catch (error) {
+      if (generation === analysisGeneration) {
+        set({ error: getErrorMessage(error) });
+      }
+      return null;
+    } finally {
+      if (generation === analysisGeneration) {
+        set({ analyzing: false });
+      }
+    }
+  },
+  cancelAnalyze: () => {
+    if (!get().analyzing) {
+      return;
+    }
+    analysisGeneration += 1;
+    set({ analyzing: false, error: null });
+    void apiCancelLlmAnalyze().catch(() => {
+      // 后端请求已结束或取消失败时，界面仍然立即停止等待。
+    });
   },
   cleanRules: async (mode) => {
     const ids = get().selectedRuleIds;

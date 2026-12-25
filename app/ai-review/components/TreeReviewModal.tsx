@@ -14,7 +14,7 @@ import {
 import { App, Button, Checkbox, Modal, Select } from 'antd';
 import {
   apiCleanCandidates,
-  apiLlmAnalyze,
+  apiCleanRuleTreeCandidates,
   apiTreeChildren,
 } from '../../lib/api/cleaner';
 import {
@@ -90,6 +90,12 @@ export function TreeReviewModal({
   const active = isLlmActive(config, enabled);
   const ignoreCandidateObject = useCleanup((state) => state.ignoreCandidateObject);
   const removeCandidateIds = useCleanup((state) => state.removeCandidateIds);
+  const verdicts = useCleanup((state) => state.verdicts);
+  const analyzeTreeCandidates = useCleanup(
+    (state) => state.analyzeTreeCandidates,
+  );
+  const cancelAnalyze = useCleanup((state) => state.cancelAnalyze);
+  const analyzingGlobal = useCleanup((state) => state.analyzing);
 
   const [nodes, setNodes] = useState<Record<string, TreeItemState>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -111,6 +117,7 @@ export function TreeReviewModal({
   const nodesRef = useRef<Record<string, TreeItemState>>({});
   const loadingPromisesRef = useRef(new Map<string, Promise<string[]>>());
   const initializedRef = useRef(false);
+  const stopRequestedRef = useRef(false);
 
   const applyNodes = useCallback(
     (
@@ -240,7 +247,8 @@ export function TreeReviewModal({
     });
   }, [ensureChildren, message, root]);
 
-  const busy = bulkLoading || processing || analyzingId !== null;
+  const busy =
+    bulkLoading || processing || analyzingId !== null || analyzingGlobal;
   const analyzingNode = analyzingId ? nodes[analyzingId] : undefined;
   const analyzingTitle = analyzingNode
     ? analyzingNode.candidate.kind === 'folder'
@@ -268,6 +276,9 @@ export function TreeReviewModal({
           if (!node) {
             return false;
           }
+          if (root.id.startsWith('rule-tree:') && node.candidate.id === root.id) {
+            return false;
+          }
           let ancestor = node.parentId;
           while (ancestor) {
             if (selectedSet.has(ancestor)) {
@@ -277,7 +288,7 @@ export function TreeReviewModal({
           }
           return true;
         }),
-    [nodes, selectedIds, selectedSet],
+    [nodes, selectedIds, selectedSet, root.id],
   );
   const selectedBytes = selectedNodes.reduce(
     (sum, node) => sum + node.candidate.sizeBytes,
@@ -292,7 +303,9 @@ export function TreeReviewModal({
 
   const deleteRecommendationIds = useMemo(() => {
     const recommendations = Object.values(nodes)
-      .filter((node) => node.verdict?.verdict === 'delete')
+      .filter(
+        (node) => (verdicts[node.candidate.id] ?? node.verdict)?.verdict === 'delete',
+      )
       .sort((left, right) => left.depth - right.depth);
     const selected = new Set<string>();
 
@@ -312,7 +325,7 @@ export function TreeReviewModal({
     }
 
     return Array.from(selected);
-  }, [nodes]);
+  }, [nodes, verdicts]);
 
   const getDescendantIds = (id: string) => {
     const descendants: string[] = [];
@@ -409,6 +422,9 @@ export function TreeReviewModal({
       }
 
       for (const ancestorId of getAncestorIds(id)) {
+        if (root.id.startsWith('rule-tree:') && ancestorId === root.id) {
+          continue;
+        }
         const ancestor = nodesRef.current[ancestorId];
         if (!ancestor) {
           continue;
@@ -497,6 +513,7 @@ export function TreeReviewModal({
       return;
     }
 
+    stopRequestedRef.current = false;
     setAnalyzingId(id);
     setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
     try {
@@ -525,40 +542,38 @@ export function TreeReviewModal({
             total: childIds.length,
             batch: batch.length,
           });
-          const verdicts = await apiLlmAnalyze(config, batch);
-          applyNodes((previous) => {
-            const next = { ...previous };
-            for (const verdict of verdicts) {
-              if (next[verdict.id]) {
-                next[verdict.id] = { ...next[verdict.id], verdict };
-              }
-            }
-            return next;
-          });
+          const verdicts = await analyzeTreeCandidates(config, batch);
+          if (!verdicts || stopRequestedRef.current) {
+            break;
+          }
           completed += verdicts.length;
         }
       } else {
         setAnalyzeProgress({ processed: 0, total: 1, batch: 1 });
-        const verdicts = await apiLlmAnalyze(config, [id]);
-        applyNodes((previous) => {
-          const next = { ...previous };
-          for (const verdict of verdicts) {
-            if (next[verdict.id]) {
-              next[verdict.id] = { ...next[verdict.id], verdict };
-            }
-          }
-          return next;
-        });
-        completed += verdicts.length;
+        const verdicts = await analyzeTreeCandidates(config, [id]);
+        if (verdicts) {
+          completed += verdicts.length;
+        }
       }
 
-      message.success(`模型已完成 ${completed} 项研判`);
+      if (stopRequestedRef.current) {
+        message.info('已停止 AI 研判，已完成的结论会保留。');
+      } else {
+        message.success(`模型已完成 ${completed} 项研判`);
+      }
     } catch (error) {
       message.error(getErrorMessage(error));
     } finally {
       setAnalyzingId(null);
       setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
     }
+  };
+
+  const handleStopAnalyze = () => {
+    stopRequestedRef.current = true;
+    cancelAnalyze();
+    setAnalyzingId(null);
+    setAnalyzeProgress({ processed: 0, total: 0, batch: 0 });
   };
 
   const handleIgnoreNode = (id: string) => {
@@ -584,7 +599,10 @@ export function TreeReviewModal({
 
     setProcessing(true);
     try {
-      const result = await apiCleanCandidates(ids, mode === 'permanent');
+      const result =
+        root.source === '清理规则'
+          ? await apiCleanRuleTreeCandidates(ids, mode === 'permanent')
+          : await apiCleanCandidates(ids, mode === 'permanent');
       const cleaned = result.items
         .filter((item) => item.failedCount === 0)
         .map((item) => item.id);
@@ -612,7 +630,9 @@ export function TreeReviewModal({
     }
 
     const isFolder = node.candidate.kind === 'folder';
-    const verdict = node.verdict;
+    const isSyntheticRuleRoot =
+      root.id.startsWith('rule-tree:') && id === root.id;
+    const verdict = verdicts[id] ?? node.verdict;
     const checked = selectedSet.has(id);
     const indeterminate =
       !checked &&
@@ -647,7 +667,7 @@ export function TreeReviewModal({
                 <span className="tree-expand-spacer" />
               )}
             </button>
-            {reviewOnly ? null : (
+            {reviewOnly || isSyntheticRuleRoot ? null : (
               <Checkbox
                 checked={checked}
                 indeterminate={indeterminate}
@@ -707,16 +727,18 @@ export function TreeReviewModal({
             >
               {isFolder ? 'AI 研判子项' : 'AI 研判'}
             </Button>
-            <Button
-              className="tree-ignore-button"
-              size="small"
-              icon={<EyeInvisibleOutlined />}
-              disabled={processing || bulkLoading || analyzingId !== null}
-              onClick={() => handleIgnoreNode(id)}
-              data-testid={`tree-ignore-${id}`}
-            >
-              不处理
-            </Button>
+            {isSyntheticRuleRoot ? null : (
+              <Button
+                className="tree-ignore-button"
+                size="small"
+                icon={<EyeInvisibleOutlined />}
+                disabled={processing || bulkLoading || analyzingId !== null}
+                onClick={() => handleIgnoreNode(id)}
+                data-testid={`tree-ignore-${id}`}
+              >
+                不处理
+              </Button>
+            )}
           </div>
         </div>
 
@@ -788,7 +810,7 @@ export function TreeReviewModal({
             </div>
           </div>
 
-          {analyzingId ? (
+          {analyzingId || analyzingGlobal ? (
             <div
               className="tree-ai-loading"
               role="status"
@@ -797,9 +819,23 @@ export function TreeReviewModal({
             >
               <LoadingOutlined spin />
               <div>
-                <strong>{analyzingTitle}</strong>
-                <span>{analyzingDetail}</span>
+                <strong>
+                  {analyzingId ? analyzingTitle : 'AI 正在研判…'}
+                </strong>
+                <span>
+                  {analyzingId
+                    ? analyzingDetail
+                    : '关闭弹窗不会取消已完成的结论；研判结果会自动保存。'}
+                </span>
               </div>
+              <Button
+                size="small"
+                danger
+                onClick={handleStopAnalyze}
+                data-testid="tree-ai-stop"
+              >
+                停止研判
+              </Button>
             </div>
           ) : null}
 

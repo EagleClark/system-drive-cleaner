@@ -1,6 +1,6 @@
 use crate::cleaner::platform::{
   empty_recycle_bin, env_path, is_critical_or_ancestor, is_reparse_point, is_user_admin, is_within,
-  metadata_is_reparse_point, now_millis, recycle_bin_info,
+  metadata_is_reparse_point, normalize_for_compare, now_millis, recycle_bin_info,
 };
 use crate::cleaner::rules::{expand_rule_paths, find_rule};
 use crate::cleaner::scan::measure_paths;
@@ -564,6 +564,51 @@ fn clean_rule_targets(root: &Path, permanent: bool, failures: &mut FailureSink) 
   }
 }
 
+/// 清理规则类别树中的一个节点。节点必须在规则的清理路径内，
+/// 树里选中的节点会直接清理该节点，而不是清空它的内容。
+pub fn clean_rule_tree_path(
+  rule: &CleanupRule,
+  path: &Path,
+  permanent: bool,
+) -> Result<(u64, u64, Vec<String>, u64), String> {
+  if !rule.cleanable || matches!(rule.method, CleanMethod::Manual | CleanMethod::RecycleBin) {
+    return Err(format!("“{}”只能通过规则项清理。", rule.title));
+  }
+
+  if rule.requires_admin && !is_user_admin() {
+    return Err(format!(
+      "“{}”需要管理员权限，请以管理员身份重新启动。",
+      rule.title
+    ));
+  }
+
+  let normalized = normalize_for_compare(path);
+  let root = expand_rule_paths(rule)
+    .into_iter()
+    .find(|root| {
+      let root_normalized = normalize_for_compare(root);
+      normalized == root_normalized || is_within(path, root)
+    })
+    .ok_or_else(|| format!("{} 不在可清理规则路径内。", display_path(path)))?;
+
+  ensure_safe_root(rule, &root)?;
+  if is_reparse_point(path) {
+    return Err(format!("{} 是符号链接或目录联接，已跳过。", display_path(path)));
+  }
+  if is_critical_or_ancestor(path) {
+    return Err(format!("{} 是受保护的系统路径，已拒绝清理。", display_path(path)));
+  }
+
+  let mut failures = FailureSink::new();
+  let (bytes, files) = if permanent {
+    delete_tree(path, true, &mut failures)
+  } else {
+    recycle_entry(path, &mut failures)
+  };
+
+  Ok((bytes, files, failures.messages, failures.count))
+}
+
 pub fn clean_rule(rule: &CleanupRule, permanent: bool) -> Result<CleanedItemResult, String> {
   if !rule.cleanable || rule.method == CleanMethod::Manual {
     return Err(format!("“{}”只提供建议，不会自动清理。", rule.title));
@@ -768,6 +813,43 @@ mod tests {
     assert!(!root.exists());
     assert_eq!(result.bytes, 512);
     assert_eq!(result.file_count, 1);
+  }
+
+  #[test]
+  fn rule_tree_cleaning_at_root_removes_selected_folder() {
+    let root = test_root("tree-contents");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("a.bin"), b"abc").unwrap();
+    let rule = rule_for(root.clone(), CleanMethod::Contents);
+
+    let (bytes, files, messages, failures) =
+      clean_rule_tree_path(&rule, &root, true).unwrap();
+
+    assert!(!root.exists(), "规则类别树选中的节点应直接清理");
+    assert_eq!(bytes, 3);
+    assert_eq!(files, 1);
+    assert_eq!(failures, 0);
+    assert!(messages.is_empty());
+  }
+
+  #[test]
+  fn rule_tree_cleaning_nested_file_removes_only_that_node() {
+    let root = test_root("tree-nested");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("nested").join("a.bin"), b"abcd").unwrap();
+    let rule = rule_for(root.clone(), CleanMethod::Contents);
+    let child = root.join("nested");
+
+    let (bytes, files, messages, failures) =
+      clean_rule_tree_path(&rule, &child, true).unwrap();
+
+    assert!(!child.exists());
+    assert!(root.exists());
+    assert_eq!(bytes, 4);
+    assert_eq!(files, 1);
+    assert_eq!(failures, 0);
+    assert!(messages.is_empty());
+    fs::remove_dir_all(root).unwrap();
   }
 
   #[test]

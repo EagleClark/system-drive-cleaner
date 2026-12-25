@@ -1,6 +1,6 @@
 [package]
 name = "system-drive-cleaner"
-version = "0.11.0"
+version = "0.11.1"
 description = "DriveTidy — Windows C 盘分级清理与 LLM 辅助研判工具"
 authors = ["Eagle Clark"]
 license = "MIT"
@@ -21,6 +21,7 @@ trash = "5.4.2"
 glob = "0.3.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rayon = "1.10"
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync"] }
 windows-sys = { version = "0.59.0", features = [
   "Win32_Foundation",
   "Win32_Security",
@@ -31,6 +32,3 @@ windows-sys = { version = "0.59.0", features = [
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-
-[dev-dependencies]
-tokio = { version = "1.55.0", features = ["macros", "rt"] }
