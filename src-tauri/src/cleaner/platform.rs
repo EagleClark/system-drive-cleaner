@@ -204,7 +204,9 @@ pub fn is_critical_or_ancestor(path: &Path) -> bool {
   }
 
   if let Some(local) = env_path("LOCALAPPDATA") {
-    push_root(&mut critical, local.join("DriveTidy"));
+    for name in ["DriveTidy", "PurgePop"] {
+      push_root(&mut critical, local.join(name));
+    }
   }
 
   critical

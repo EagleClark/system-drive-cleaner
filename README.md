@@ -1,14 +1,18 @@
-# DriveTidy
+# C: 删删乐 (C: PurgePop)
+
+<img src="docs/app-icon.svg" alt="C: 删删乐 / C: PurgePop" width="96" />
+
+正式名称：**C盘删删乐 / C-Drive PurgePop**。中文界面使用“C: 删删乐”，英文名称为“C: PurgePop”，安装包和产品名使用 Windows 文件名安全的“C-Drive PurgePop”。
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.11.2**
+当前版本：**v0.12.0**
 
-![DriveTidy 空间概览](docs/screenshots/overview.png)
+![C: 删删乐 空间概览](docs/screenshots/overview.png)
 
-> 界面截图来自浏览器演示模式（示例数据），用于展示 v0.11.2 的布局；不同机器上的真实扫描结果会不同。
+> 界面截图来自浏览器演示模式（示例数据），用于展示 v0.12.0 的布局；不同机器上的真实扫描结果会不同。
 
-## 为什么是 DriveTidy
+## 为什么是 C: 删删乐
 
 - **先分级，再清理。** 25 条内置建议分为“可放心清理 / 建议先确认 / 谨慎处理”三层。安全项默认勾选，谨慎项必须手动选择，高风险系统项目只给建议。
 - **扫描不打断。** 扫描任务在 Rust 后台线程中运行，切到其他页面、在页面间来回跳转都不会中断任务。
@@ -131,13 +135,13 @@ confidence 是 0 到 1 的数字。reason 用中文一句话说明理由，不�
 - “设置”页面只管理 AI 连接、扫描策略与系统权限；“关于与隐私”是独立页面，展示版本、隐私、许可证与使用边界。
 - 深色 / 浅色主题，刷新后保持；浅色主题会同步切换左侧导航栏。
 - AI 研判可独立关闭；关闭后不会向任何模型服务发送数据。
-- API Key 只保存在当前设备的 WebView 本地存储（localStorage）中，不会发送给 DriveTidy 的任何服务器。
+- API Key 只保存在当前设备的 WebView 本地存储（localStorage）中，不会发送给 C: PurgePop 的任何服务器。
 - 实际发送给 LLM 的内容：清理建议项与 AI 候选的文件名、路径（其中的用户名替换为 `%USERPROFILE%`）、大小、修改时间、文件数量、来源与扩展名。**不会读取或上传文件内容。**
 - 模型列表与“不处理清单”也保存在本机 localStorage 中；清理记录仍写入本机数据目录。
 
 ![AI 连接与协议设置](docs/screenshots/settings-ai.png)
 
-![DriveTidy 浅色主题](docs/screenshots/light.png)
+![C: 删删乐 浅色主题](docs/screenshots/light.png)
 
 ![关于与隐私](docs/screenshots/about.png)
 
@@ -174,7 +178,7 @@ DISM /Online /Cleanup-Image /StartComponentCleanup
   - 移入回收站需要清空回收站后才会释放空间；超过回收站容量的文件可能被 Windows 直接永久删除；
   - “回收站”规则始终是彻底清空，不受清理方式影响。
 - **LLM 边界**：模型只会收到清理建议项与 AI 候选的元数据；不会自动执行任何清理。LLM 结果可能误判，应用会明确提示。
-- **候选项校验**：清理 AI 候选时只接受服务端扫描期间登记的路径，并额外要求位于当前用户目录内、不是关键路径、不是 DriveTidy 自己的数据目录。
+- **候选项校验**：清理 AI 候选时只接受服务端扫描期间登记的路径，并额外要求位于当前用户目录内、不是关键路径、不是 C: 删删乐自己的数据目录。
 
 ## 性能
 
@@ -261,9 +265,9 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 
 当前基线：
 
-- Vitest：51 项通过；
+- Vitest：52 项通过；
 - Playwright：15 项通过；
-- Rust：58 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
+- Rust：59 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
 ## 构建与发布
 
@@ -276,7 +280,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/DriveTidy_0.11.2_x64-setup.exe
+src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.12.0_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -284,8 +288,8 @@ src-tauri/target/release/bundle/nsis/DriveTidy_0.11.2_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.11.2
-git push origin v0.11.2
+git tag v0.12.0
+git push origin v0.12.0
 ```
 
 ## 已知限制
@@ -313,10 +317,10 @@ git push origin v0.11.2
 
 ## 隐私
 
-DriveTidy 没有账号系统、遥测或 DriveTidy 自营服务器。清理记录、扫描结果、LLM 配置、模型列表与“不处理清单”均保存在本机：
+C: 删删乐没有账号系统、遥测或 C: PurgePop 自营服务器。清理记录、扫描结果、LLM 配置、模型列表与“不处理清单”均保存在本机：
 
 ```text
-%LOCALAPPDATA%\DriveTidy\history.json
+%LOCALAPPDATA%\PurgePop\history.json
 ```
 
 LLM 请求直接由本机发往你填写的接口。请求中的候选元数据会经过以下处理：
@@ -325,6 +329,16 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求当前协议对应的模型列表接口（OpenAI `/models`、Anthropic `/v1/models`、Gemini `/models`、Ollama `/api/tags`），不会上传任何本机文件数据。
+
+## v0.12.0 更新摘要
+
+1. **品牌升级**：中文名 C: 删删乐，英文名 C: PurgePop；正式名称 C盘删删乐 / C-Drive PurgePop，产品与安装包使用 C-Drive PurgePop。
+2. **新图标**：重绘为深绿底、薄荷色 C 与珊瑚色冒号气泡，对应“C:”和 PurgePop 的“弹出”意象。
+3. **扫描自动跳转**：应用首次进入或扫描期间停留在空间概览时，会自动进入清理建议页查看扫描进度。
+4. **导航精简**：去掉左侧“清理 / 活动 / 系统”分类标题，直接展示导航项。
+5. **字号与字重**：全局字号整体上调，主标题、数值、导航和关键标签加粗；Ant Design 控件字号与图标同步放大。
+6. **置信度标签**：AI 研判标签中的百分比改为明确的“置信度 78%”。
+7. **数据迁移**：历史记录目录改为 `%LOCALAPPDATA%\PurgePop`，首次启动自动迁移旧 `DriveTidy` 记录；旧目录继续受保护。
 
 ## v0.11.2 更新摘要
 

@@ -55,9 +55,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "DriveTidy ${{ github.ref_name }}"
+          releaseName: "C-Drive PurgePop ${{ github.ref_name }}"
           releaseBody: |
-            DriveTidy ${{ github.ref_name }}
+            C: PurgePop ${{ github.ref_name }}
 
             - 按安全、谨慎、高风险三级整理 C 盘清理建议
             - 安全项默认勾选；谨慎项需要额外确认；高风险项目只给建议
@@ -81,6 +81,9 @@ jobs:
             - 关于与隐私页精简软件介绍，保留 GitHub 入口并增加作者博客入口
             - 清理前二次确认，支持永久删除或移入回收站
             - 清理记录与 LLM 配置保存在本机
+            - 中文名 C: 删删乐，英文名 C: PurgePop；正式名称 C盘删删乐 / C-Drive PurgePop
+            - 全新图标、精简导航、放大并加粗全局文字；扫描时自动进入进度页
+            - AI 研判百分比明确标注为置信度
 
             安装包未做代码签名，Windows 可能显示 SmartScreen 提示。
           releaseDraft: false

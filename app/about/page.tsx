@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import {
   CodeOutlined,
   GithubOutlined,
@@ -35,7 +36,7 @@ export default function AboutPage() {
         actions={
           <div className="about-links">
             <span className="settings-version">
-              v{appInfo?.version ?? '0.11.2'}
+              v{appInfo?.version ?? '0.12.0'}
             </span>
             <Button
               type="primary"
@@ -60,12 +61,35 @@ export default function AboutPage() {
         }
       />
 
+      <section className="panel about-hero reveal">
+        <div className="about-hero-top">
+          <div className="about-mark">
+            <span className="about-mark-icon">
+              <Image
+                src="/app-icon.png"
+                alt="C: 删删乐"
+                width={34}
+                height={34}
+              />
+            </span>
+            <div>
+              <strong>C: 删删乐</strong>
+              <span>C: PurgePop · 正式名称 C盘删删乐 / C-Drive PurgePop</span>
+            </div>
+          </div>
+        </div>
+        <p className="about-copy about-lead">
+          本地优先的 Windows C 盘清理工具。按安全等级给出建议，谨慎确认后再清理；AI 只作为辅助研判。
+        </p>
+      </section>
+
       <div className="about-grid">
         <section className="panel about-panel reveal">
           <h2>隐私与数据</h2>
           <ul className="about-list">
             <li>
-              清理记录保存在本机 <code>%LOCALAPPDATA%\DriveTidy</code>，最多保留 100 条。
+              清理记录保存在本机 <code>%LOCALAPPDATA%\PurgePop</code>，最多保留 100 条。旧版
+              DriveTidy 的记录会在首次启动时自动迁移。
             </li>
             <li>
               AI 研判只发送清理建议项与候选项目的元数据；路径中的用户名会替换为{' '}
@@ -73,12 +97,12 @@ export default function AboutPage() {
             </li>
             <li>目录树按批次研判直接子项，模型只会收到当前批次的元数据。</li>
             <li>
-              API Key 只保存在本机 WebView 的 localStorage 中，不会发送到 DriveTidy 服务器。
+              API Key 只保存在本机 WebView 的 localStorage 中，不会发送到 C: PurgePop 服务器。
             </li>
             <li>
               模型列表与“不处理清单”也只保存在本机 WebView 的 localStorage 中，不会上传。
             </li>
-            <li>不收集遥测，不要求登录，没有 DriveTidy 自营服务器。</li>
+            <li>不收集遥测，不要求登录，没有 C: PurgePop 自营服务器。</li>
             <li>任何 AI 建议都不会自动勾选或删除，必须由你确认。</li>
           </ul>
         </section>

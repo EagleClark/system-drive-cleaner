@@ -1,7 +1,7 @@
 {
   "name": "system-drive-cleaner",
-  "version": "0.11.2",
-  "description": "DriveTidy — 面向 Windows C 盘的分级清理与 LLM 辅助研判工具",
+  "version": "0.12.0",
+  "description": "C: 删删乐（C: PurgePop）— 面向 Windows C 盘的分级清理与 LLM 辅助研判工具",
   "license": "MIT",
   "author": "Eagle Clark",
   "repository": {

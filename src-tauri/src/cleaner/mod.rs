@@ -62,9 +62,9 @@ fn merge_clean_results(results: Vec<CleanResult>) -> CleanResult {
 #[tauri::command]
 pub fn get_app_info() -> AppInfo {
   AppInfo {
-    name: "DriveTidy".into(),
+    name: "C: 删删乐".into(),
     version: env!("CARGO_PKG_VERSION").into(),
-    description: "Windows C 盘分级清理与 LLM 辅助研判工具".into(),
+    description: "C: PurgePop — Windows C 盘分级清理与 LLM 辅助研判工具".into(),
     repository: "https://github.com/EagleClark/system-drive-cleaner".into(),
     is_admin: platform::is_user_admin(),
     session_id: platform::session_id().into(),

@@ -10,11 +10,13 @@ import { useLlm } from '@/app/lib/store/llm';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
+const { routerReplace } = vi.hoisted(() => ({ routerReplace: vi.fn() }));
+
 vi.mock('next/navigation', () => ({
   usePathname: () => '/',
   useRouter: () => ({
     push: vi.fn(),
-    replace: vi.fn(),
+    replace: routerReplace,
     prefetch: vi.fn(),
     back: vi.fn(),
   }),
@@ -37,6 +39,21 @@ describe('空间概览', () => {
     expect(screen.getByText('本次扫描')).toBeInTheDocument();
     expect(screen.getByText(/还有 3 项/)).toBeInTheDocument();
     expect(screen.getByText(/AI 研判未开启/)).toBeInTheDocument();
+  });
+
+  it('扫描进行中会自动进入清理建议页', async () => {
+    routerReplace.mockClear();
+    useCleanup.setState({
+      scanning: true,
+      scanStatus: 'running',
+      report: null,
+    });
+
+    renderWithAntd(<DashboardPage />);
+
+    await waitFor(() => {
+      expect(routerReplace).toHaveBeenCalledWith('/cleanup');
+    });
   });
 });
 
@@ -493,6 +510,9 @@ describe('清理记录与设置', () => {
     settings.unmount();
 
     renderWithAntd(<AboutPage />);
+    expect(screen.getAllByText('C: 删删乐').length).toBeGreaterThan(0);
+    expect(screen.getByText(/C-Drive PurgePop/)).toBeInTheDocument();
+    expect(screen.getByText(/%LOCALAPPDATA%\\PurgePop/)).toBeInTheDocument();
     expect(screen.getByText('隐私与数据')).toBeInTheDocument();
     expect(screen.getByText('许可证与使用边界')).toBeInTheDocument();
     expect(screen.getByTestId('open-repository')).toBeInTheDocument();

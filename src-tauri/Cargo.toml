@@ -1,7 +1,7 @@
 [package]
 name = "system-drive-cleaner"
-version = "0.11.2"
-description = "DriveTidy — Windows C 盘分级清理与 LLM 辅助研判工具"
+version = "0.12.0"
+description = "C: 删删乐（C: PurgePop）— Windows C 盘分级清理与 LLM 辅助研判工具"
 authors = ["Eagle Clark"]
 license = "MIT"
 repository = "https://github.com/EagleClark/system-drive-cleaner"

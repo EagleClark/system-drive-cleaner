@@ -55,9 +55,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
       &PredefinedMenuItem::separator(app)?,
       &PredefinedMenuItem::about(
         app,
-        Some("关于 DriveTidy"),
+        Some("关于 C: 删删乐"),
         Some(tauri::menu::AboutMetadata {
-          name: Some("DriveTidy".into()),
+          name: Some("C: 删删乐".into()),
           version: Some(env!("CARGO_PKG_VERSION").into()),
           authors: Some(vec!["Eagle Clark".into()]),
           comments: Some("Windows C 盘分级清理与 LLM 辅助研判工具".into()),

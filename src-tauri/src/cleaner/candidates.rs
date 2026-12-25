@@ -899,11 +899,12 @@ fn ensure_safe_candidate(path: &Path) -> Result<(), String> {
   }
 
   if let Some(local) = env_path("LOCALAPPDATA") {
-    let app_data = local.join("DriveTidy");
     let normalized = normalize_for_compare(path);
-    let app_data = normalize_for_compare(&app_data);
-    if path_is_same_or_ancestor(&app_data, &normalized) {
-      return Err("不能清理 DriveTidy 自己的数据目录。".into());
+    for name in ["DriveTidy", "PurgePop"] {
+      let app_data = normalize_for_compare(&local.join(name));
+      if path_is_same_or_ancestor(&app_data, &normalized) {
+        return Err("不能清理 C: 删删乐 自己的数据目录。".into());
+      }
     }
   }
 
@@ -939,7 +940,14 @@ pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeCh
   let read =
     fs::read_dir(parent_path).map_err(|error| format!("无法读取目录 {}：{error}", parent.path))?;
   let now = now_millis();
-  let own_data = env_path("LOCALAPPDATA").map(|local| normalize_lexical(&local.join("DriveTidy")));
+  let own_data: Vec<String> = env_path("LOCALAPPDATA")
+    .map(|local| {
+      ["DriveTidy", "PurgePop"]
+        .iter()
+        .map(|name| normalize_lexical(&local.join(name)))
+        .collect()
+    })
+    .unwrap_or_default();
   let mut jobs: Vec<(PathBuf, String, fs::Metadata)> = Vec::new();
 
   for entry in read.flatten() {
@@ -952,8 +960,8 @@ pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeCh
 
     let path = entry.path();
     if own_data
-      .as_ref()
-      .is_some_and(|own| path_is_same_or_ancestor(own, &normalize_lexical(&path)))
+      .iter()
+      .any(|own| path_is_same_or_ancestor(own, &normalize_lexical(&path)))
     {
       continue;
     }

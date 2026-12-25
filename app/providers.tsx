@@ -126,7 +126,7 @@ export default function AppProviders(props: {
             <Layout className="app-layout">
               <Sider
                 className="app-sider"
-                width={236}
+                width={252}
                 collapsedWidth={72}
                 breakpoint="lg"
                 collapsible

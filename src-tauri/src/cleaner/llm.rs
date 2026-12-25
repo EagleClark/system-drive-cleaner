@@ -150,7 +150,7 @@ fn gemini_model(model: &str) -> Result<&str, String> {
 fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String> {
   let mut builder = Client::builder()
     .timeout(timeout)
-    .user_agent(format!("DriveTidy/{}", env!("CARGO_PKG_VERSION")));
+    .user_agent(format!("PurgePop/{}", env!("CARGO_PKG_VERSION")));
 
   if let Some(proxy) = config
     .proxy

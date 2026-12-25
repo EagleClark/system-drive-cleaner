@@ -694,7 +694,7 @@ export function TreeReviewModal({
               {verdict ? (
                 <span className={`tree-verdict tree-verdict-${verdict.verdict}`}>
                   {AI_VERDICT_META[verdict.verdict].label}
-                  <small>{Math.round(verdict.confidence * 100)}%</small>
+                  <small>置信度 {Math.round(verdict.confidence * 100)}%</small>
                 </span>
               ) : null}
             </div>

@@ -4,10 +4,13 @@ import AppProviders from './providers';
 
 export const metadata: Metadata = {
   title: {
-    default: 'DriveTidy · C 盘清理助手',
-    template: '%s · DriveTidy',
+    default: 'C: 删删乐 · C 盘清理助手',
+    template: '%s · C: 删删乐',
   },
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
+  icons: {
+    icon: '/app-icon.png',
+  },
 };
 
 export default function RootLayout(props: {

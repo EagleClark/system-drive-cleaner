@@ -169,7 +169,7 @@ export function CandidateRow({
           </span>
           {verdict ? (
             <span className="verdict-confidence">
-              {Math.round(verdict.confidence * 100)}% 置信
+              置信度 {Math.round(verdict.confidence * 100)}%
             </span>
           ) : null}
         </div>

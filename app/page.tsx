@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ApartmentOutlined,
   ArrowRightOutlined,
@@ -26,6 +28,7 @@ import { isLlmActive, useLlm } from './lib/store/llm';
 import { requestScanFlow } from './lib/scanFlow';
 
 export default function DashboardPage() {
+  const router = useRouter();
   const ready = useCleanup((state) => state.ready);
   const report = useCleanup((state) => state.report);
   const drive = useCleanup((state) => state.drive);
@@ -37,6 +40,12 @@ export default function DashboardPage() {
   const llmConfig = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
   const llmActive = isLlmActive(llmConfig, llmEnabled);
+
+  useEffect(() => {
+    if (ready && scanning) {
+      router.replace('/cleanup');
+    }
+  }, [ready, scanning, router]);
 
   if (!ready) {
     return (

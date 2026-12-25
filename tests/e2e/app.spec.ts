@@ -10,10 +10,17 @@ async function waitForScan(page: Page) {
   await expect(page.getByTestId('scan-button')).toBeEnabled({ timeout: 20_000 });
 }
 
+async function openDashboardAfterFirstScan(page: Page) {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/cleanup$/);
+  await waitForScan(page);
+  await page.goto('/');
+  await waitForScan(page);
+}
+
 test.describe('导航、主题与布局', () => {
   test('概览可以扫描、切换主题并导航到各页面', async ({ page }) => {
-    await page.goto('/');
-    await waitForScan(page);
+    await openDashboardAfterFirstScan(page);
 
     await expect(
       page.getByRole('heading', { name: '空间概览', level: 1 }),
@@ -67,8 +74,7 @@ test.describe('导航、主题与布局', () => {
   });
 
   test('查看清理建议按钮可跳转，页面切换不会重新扫描', async ({ page }) => {
-    await page.goto('/');
-    await waitForScan(page);
+    await openDashboardAfterFirstScan(page);
 
     const cacheBefore = await page.evaluate(() => {
       const raw = window.localStorage.getItem('drivetidy-scan-cache-v1');
@@ -89,8 +95,7 @@ test.describe('导航、主题与布局', () => {
 
   test('默认窗口宽度和收起侧栏时都没有横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 1180, height: 780 });
-    await page.goto('/');
-    await waitForScan(page);
+    await openDashboardAfterFirstScan(page);
 
     const wideOverflow = await page.evaluate(() => {
       const content = document.querySelector('.app-content') as HTMLElement | null;
