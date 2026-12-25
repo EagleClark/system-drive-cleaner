@@ -838,7 +838,9 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const ids = get()
       .candidates.filter(
         (candidate) =>
-          candidate.source !== '大目录' && candidate.source !== '目录树',
+          candidate.kind !== 'folder' &&
+          candidate.source !== '大目录' &&
+          candidate.source !== '目录树',
       )
       .map((candidate) => candidate.id);
 
@@ -908,10 +910,12 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     }
 
     const ids = candidateIds.filter((id) =>
-      get().candidates.some((candidate) => candidate.id === id),
+      get().candidates.some(
+        (candidate) => candidate.id === id && candidate.kind !== 'folder',
+      ),
     );
     if (ids.length === 0) {
-      set({ error: '没有可研判的 AI 候选项。' });
+      set({ error: '文件夹需要先打开目录树，再逐层研判其子项。' });
       return null;
     }
 
@@ -941,7 +945,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const report = get().report;
     const ruleCandidates = (report?.items ?? []).map(ruleAiCandidate);
     const candidateIds = get()
-      .candidates.filter((candidate) => candidate.source !== '目录树')
+      .candidates.filter(
+        (candidate) =>
+          candidate.kind !== 'folder' && candidate.source !== '目录树',
+      )
       .map((candidate) => candidate.id);
     if (ruleCandidates.length === 0 && candidateIds.length === 0) {
       set({ error: '没有可研判的项目。' });

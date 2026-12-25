@@ -370,6 +370,10 @@ test.describe('AI 研判', () => {
     await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByTestId('candidate-expand-demo-cand-8')).toContainText(
+      '目录树研判',
+    );
+    await expect(page.getByTestId('candidate-analyze-demo-cand-8')).toHaveCount(0);
     await page.getByTestId('candidate-expand-demo-cand-8').click();
     await expect(page.getByTestId('tree-review')).toBeVisible();
     await expect(page.getByTestId('tree-node-demo-tree-hf')).toBeVisible();
@@ -447,6 +451,9 @@ test.describe('AI 研判', () => {
     await page.getByTestId('cleanup-ai-analyze-all').click();
     await expect(page.getByText('建议清理').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('cleanup-ai-select')).toBeVisible();
+    await expect(page.getByTestId('candidate-row-demo-cand-8')).toContainText(
+      '需在目录树中逐层研判',
+    );
 
     await expect(page.getByTestId('candidate-row-demo-cand-8')).toBeVisible();
     await page.getByTestId('candidate-ignore-demo-cand-8').click();

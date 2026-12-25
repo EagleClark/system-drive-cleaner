@@ -174,7 +174,11 @@ export default function CleanupPage() {
   const aiDeleteCandidateIds = useMemo(
     () =>
       mainCandidates
-        .filter((candidate) => verdicts[candidate.id]?.verdict === 'delete')
+        .filter(
+          (candidate) =>
+            candidate.kind === 'file' &&
+            verdicts[candidate.id]?.verdict === 'delete',
+        )
         .map((candidate) => candidate.id),
     [mainCandidates, verdicts],
   );
@@ -298,6 +302,13 @@ export default function CleanupPage() {
     }
   };
 
+  const openCandidateTree = (candidateId: string) => {
+    const root = mainCandidates.find((candidate) => candidate.id === candidateId);
+    if (root) {
+      setTreeRoot(root);
+    }
+  };
+
   const handleAnalyzeRule = async (ruleId: string) => {
     if (!aiActive) {
       message.warning('请先在设置中配置并启用 AI 研判。');
@@ -314,6 +325,11 @@ export default function CleanupPage() {
   };
 
   const handleAnalyzeCandidate = async (candidateId: string) => {
+    const candidate = mainCandidates.find((item) => item.id === candidateId);
+    if (candidate?.kind === 'folder') {
+      setTreeRoot(candidate);
+      return;
+    }
     if (!aiActive) {
       message.warning('请先在设置中配置并启用 AI 研判。');
       return;
@@ -337,7 +353,14 @@ export default function CleanupPage() {
     const analyzed = await analyzeAllUnified(llmConfig);
     setAnalyzingTarget(null);
     if (analyzed) {
-      message.success(`模型已完成 ${analyzed.length} 项研判`);
+      const folderCount = mainCandidates.filter(
+        (candidate) => candidate.kind === 'folder',
+      ).length;
+      message.success(
+        folderCount > 0
+          ? `模型已完成 ${analyzed.length} 项研判；文件夹请在目录树中逐层研判`
+          : `模型已完成 ${analyzed.length} 项研判`,
+      );
     } else {
       showAnalyzeError();
     }
@@ -394,6 +417,7 @@ export default function CleanupPage() {
             onClick={() => {
               void handleAnalyzeAll();
             }}
+            title="单文件与规则项直接研判；文件夹请在目录树中展开后逐层研判"
             data-testid="cleanup-ai-analyze-all"
           >
             AI 研判全部
@@ -595,17 +619,14 @@ export default function CleanupPage() {
                           disabled={busy}
                           onToggle={toggleCandidate}
                           onIgnore={handleIgnoreCandidate}
-                          onAnalyze={handleAnalyzeCandidate}
+                          onAnalyze={
+                            candidate.kind === 'file'
+                              ? handleAnalyzeCandidate
+                              : undefined
+                          }
                           onExpand={
-                            candidate.source === '大目录'
-                              ? (candidateId) => {
-                                  const root = mainCandidates.find(
-                                    (item) => item.id === candidateId,
-                                  );
-                                  if (root) {
-                                    setTreeRoot(root);
-                                  }
-                                }
+                            candidate.kind === 'folder'
+                              ? openCandidateTree
                               : undefined
                           }
                           analyzing={

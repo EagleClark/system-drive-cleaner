@@ -3264,8 +3264,7 @@ summary:focus-visible {
   background: var(--accent-soft);
 }
 
-.candidate-ai-button,
-.candidate-expand-button {
+.candidate-ai-button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3287,22 +3286,6 @@ summary:focus-visible {
 }
 
 .candidate-ai-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.candidate-expand-button {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-}
-
-.candidate-expand-button:hover:not(:disabled) {
-  color: var(--ink);
-  border-color: var(--accent);
-}
-
-.candidate-expand-button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }

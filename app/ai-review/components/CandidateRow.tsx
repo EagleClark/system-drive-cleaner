@@ -57,9 +57,12 @@ export function CandidateRow({
 }) {
   const { message } = App.useApp();
   const verdictKey = verdict?.verdict ?? 'none';
+  const folderWithoutVerdict = candidate.kind === 'folder' && !verdict;
   const verdictLabel = verdict
     ? AI_VERDICT_META[verdict.verdict].label
-    : '等待 AI 研判';
+    : folderWithoutVerdict
+      ? '需在目录树中逐层研判'
+      : '等待 AI 研判';
 
   const openLocation = async () => {
     try {
@@ -107,28 +110,31 @@ export function CandidateRow({
           <span>{formatCount(candidate.fileCount)} 个文件</span>
         </div>
         <div className="candidate-actions">
-          <button
-            type="button"
-            className="candidate-ai-button"
-            disabled={!onAnalyze || aiDisabled || analyzing}
-            onClick={() => onAnalyze?.(candidate.id)}
-            data-testid={`candidate-analyze-${candidate.id}`}
-          >
-            {analyzing ? <LoadingOutlined spin /> : <ExperimentOutlined />}
-            AI 研判
-          </button>
-          {onExpand ? (
+          {candidate.kind === 'folder' ? (
+            onExpand ? (
+              <button
+                type="button"
+                className="candidate-ai-button"
+                disabled={disabled}
+                onClick={() => onExpand(candidate.id)}
+                data-testid={`candidate-expand-${candidate.id}`}
+              >
+                <ApartmentOutlined />
+                目录树研判
+              </button>
+            ) : null
+          ) : (
             <button
               type="button"
-              className="candidate-expand-button"
-              disabled={disabled}
-              onClick={() => onExpand(candidate.id)}
-              data-testid={`candidate-expand-${candidate.id}`}
+              className="candidate-ai-button"
+              disabled={!onAnalyze || aiDisabled || analyzing}
+              onClick={() => onAnalyze?.(candidate.id)}
+              data-testid={`candidate-analyze-${candidate.id}`}
             >
-              <ApartmentOutlined />
-              展开目录
+              {analyzing ? <LoadingOutlined spin /> : <ExperimentOutlined />}
+              AI 研判
             </button>
-          ) : null}
+          )}
           <button
             type="button"
             className="candidate-open-button"

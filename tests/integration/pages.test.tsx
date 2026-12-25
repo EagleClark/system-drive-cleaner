@@ -186,6 +186,45 @@ describe('AI 研判', () => {
       expect(screen.getAllByText('建议清理').length).toBeGreaterThan(0);
     });
     expect(screen.getByTestId('cleanup-ai-select')).toBeInTheDocument();
+    expect(useCleanup.getState().verdicts['demo-cand-1']).toBeTruthy();
+    expect(useCleanup.getState().verdicts['demo-cand-8']).toBeUndefined();
+  });
+
+  it('单文件候选直接研判，文件夹候选先打开目录树', async () => {
+    const user = userEvent.setup();
+    useLlm.getState().updateConfig({ apiKey: 'sk-folder-test' });
+    renderWithAntd(<CleanupPage />);
+
+    await useCleanup.getState().scanOnlyCandidates();
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('candidate-row-demo-cand-1')).toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
+
+    expect(screen.getByTestId('candidate-analyze-demo-cand-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('candidate-analyze-demo-cand-8')).not.toBeInTheDocument();
+    expect(screen.getByTestId('candidate-expand-demo-cand-8')).toHaveTextContent(
+      '目录树研判',
+    );
+
+    await user.click(screen.getByTestId('candidate-analyze-demo-cand-1'));
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('candidate-row-demo-cand-1')).toHaveTextContent(
+          '建议清理',
+        );
+      },
+      { timeout: 3_000 },
+    );
+    expect(useCleanup.getState().verdicts['demo-cand-1']).toBeTruthy();
+
+    await user.click(screen.getByTestId('candidate-expand-demo-cand-8'));
+    expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
+    expect(await screen.findByTestId('tree-analyze-demo-cand-8')).toBeInTheDocument();
+    expect(useCleanup.getState().verdicts['demo-cand-8']).toBeUndefined();
+    await user.click(screen.getByTestId('tree-close'));
   });
 
   it('可以标记不处理并在不处理清单中恢复', async () => {
