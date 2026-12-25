@@ -95,6 +95,9 @@ export function TreeReviewModal({
     (state) => state.analyzeTreeCandidates,
   );
   const cancelAnalyze = useCleanup((state) => state.cancelAnalyze);
+  const applyRuleTreeCleanResult = useCleanup(
+    (state) => state.applyRuleTreeCleanResult,
+  );
   const analyzingGlobal = useCleanup((state) => state.analyzing);
 
   const [nodes, setNodes] = useState<Record<string, TreeItemState>>({});
@@ -609,6 +612,9 @@ export function TreeReviewModal({
       if (cleaned.length > 0) {
         const removed = removeLocalSubtrees(cleaned);
         removeCandidateIds(Array.from(removed));
+        if (root.id.startsWith('rule-tree:')) {
+          applyRuleTreeCleanResult(root.id.slice('rule-tree:'.length), result);
+        }
         if (removed.has(root.id)) {
           setRootCleaned(true);
         }

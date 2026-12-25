@@ -145,9 +145,11 @@ pub async fn clean_rule_tree_candidates(
   tauri::async_runtime::spawn_blocking(move || {
     let store = task_app.state::<CandidateStore>();
     let manager = task_app.state::<ScanManager>().inner().clone();
-    let mut result =
-      candidates::clean_rule_tree_candidates(&store, &candidate_ids, permanent)?;
+    let outcome =
+      candidates::clean_rule_tree_candidates_detailed(&store, &candidate_ids, permanent)?;
+    let mut result = outcome.result;
     record_history("rules", &mut result);
+    manager.apply_rule_clean_result(&outcome.rule_result);
     manager.remove_candidates(&candidate_ids);
     Ok::<CleanResult, String>(result)
   })

@@ -1155,13 +1155,19 @@ pub fn clean_candidates(
   })
 }
 
-pub fn clean_rule_tree_candidates(
+pub struct RuleTreeCleanOutcome {
+  pub result: CleanResult,
+  pub rule_result: CleanResult,
+}
+
+pub fn clean_rule_tree_candidates_detailed(
   store: &CandidateStore,
   ids: &[String],
   permanent: bool,
-) -> Result<CleanResult, String> {
+) -> Result<RuleTreeCleanOutcome, String> {
   let candidates = candidate_ids(store, ids)?;
   let mut items = Vec::with_capacity(candidates.len());
+  let mut rule_items: Vec<CleanedItemResult> = Vec::new();
   let mut messages = Vec::new();
   let mut total_bytes = 0u64;
   let mut total_files = 0u64;
@@ -1187,15 +1193,33 @@ pub fn clean_rule_tree_candidates(
       });
 
       match rule {
-        Some(rule) => match clean_rule_tree_path(rule, path, permanent) {
-          Ok((bytes, files, path_messages, failed_count)) => {
-            item_bytes = bytes;
-            item_files = files;
-            failures.count = failed_count;
-            failures.messages.extend(path_messages);
+        Some(rule) => {
+          let outcome = clean_rule_tree_path(rule, path, permanent);
+          match outcome {
+            Ok((bytes, files, path_messages, failed_count)) => {
+              item_bytes = bytes;
+              item_files = files;
+              failures.count = failed_count;
+              failures.messages.extend(path_messages);
+            }
+            Err(error) => failures.record(error),
           }
-          Err(error) => failures.record(error),
-        },
+
+          if let Some(existing) = rule_items.iter_mut().find(|item| item.id == rule.id) {
+            existing.bytes = existing.bytes.saturating_add(item_bytes);
+            existing.file_count = existing.file_count.saturating_add(item_files);
+            existing.failed_count = existing.failed_count.saturating_add(failures.count);
+          } else {
+            rule_items.push(CleanedItemResult {
+              id: rule.id.clone(),
+              title: rule.title.clone(),
+              bytes: item_bytes,
+              file_count: item_files,
+              failed_count: failures.count,
+              mode: if permanent { "permanent" } else { "recycle" }.into(),
+            });
+          }
+        }
         None => failures.record(format!(
           "{} 不在可清理的规则路径内。",
           candidate.path
@@ -1219,13 +1243,29 @@ pub fn clean_rule_tree_candidates(
 
   store.remove(ids);
 
-  Ok(CleanResult {
+  let result = CleanResult {
     bytes: total_bytes,
     file_count: total_files,
     failed_count: total_failures,
     messages: messages.into_iter().take(40).collect(),
     items,
     history_id: 0,
+  };
+  let rule_result = CleanResult {
+    bytes: rule_items.iter().fold(0u64, |total, item| total.saturating_add(item.bytes)),
+    file_count: rule_items
+      .iter()
+      .fold(0u64, |total, item| total.saturating_add(item.file_count)),
+    failed_count: rule_items
+      .iter()
+      .fold(0u64, |total, item| total.saturating_add(item.failed_count)),
+    messages: Vec::new(),
+    items: rule_items,
+    history_id: 0,
+  };
+  Ok(RuleTreeCleanOutcome {
+    result,
+    rule_result,
   })
 }
 
@@ -1363,12 +1403,17 @@ mod tests {
       extension: None,
     }]);
 
-    let result = clean_rule_tree_candidates(&store, &["rule-tree-node".into()], true).unwrap();
+    let outcome =
+      clean_rule_tree_candidates_detailed(&store, &["rule-tree-node".into()], true).unwrap();
+    let result = outcome.result;
 
     assert!(!root.exists());
     assert_eq!(result.bytes, 256);
     assert_eq!(result.file_count, 1);
     assert_eq!(result.failed_count, 0);
+    assert_eq!(outcome.rule_result.items.len(), 1);
+    assert_eq!(outcome.rule_result.items[0].id, "user-temp");
+    assert_eq!(outcome.rule_result.bytes, 256);
     assert!(store.find(&["rule-tree-node".into()]).is_empty());
     let _ = fs::remove_dir_all(root);
   }

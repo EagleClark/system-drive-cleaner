@@ -109,6 +109,7 @@ interface CleanupState {
     candidateIds: string[],
   ) => Promise<AiVerdict[] | null>;
   cancelAnalyze: () => void;
+  applyRuleTreeCleanResult: (ruleId: string, result: CleanResult) => void;
   cleanRules: (mode: CleanTransport) => Promise<CleanResult>;
   cleanCandidates: (mode: CleanTransport) => Promise<CleanResult>;
   cleanSelection: (mode: CleanTransport) => Promise<CleanResult>;
@@ -1106,6 +1107,39 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     void apiCancelLlmAnalyze().catch(() => {
       // 后端请求已结束或取消失败时，界面仍然立即停止等待。
     });
+  },
+  applyRuleTreeCleanResult: (ruleId, result) => {
+    const state = get();
+    const ruleItem = state.report?.items.find((item) => item.ruleId === ruleId);
+    if (!state.report || !ruleItem) {
+      return;
+    }
+
+    const ruleResult: CleanResult = {
+      ...result,
+      items: [
+        {
+          id: ruleId,
+          title: ruleItem.title,
+          bytes: result.bytes,
+          fileCount: result.fileCount,
+          failedCount: result.failedCount,
+          mode: result.items[0]?.mode ?? 'permanent',
+        },
+      ],
+    };
+    const report = applyRuleCleanResult(state.report, ruleResult);
+    const selectedRuleIds = state.selectedRuleIds.filter(
+      (id) =>
+        id !== ruleId ||
+        (report.items.find((item) => item.ruleId === id)?.exists ?? false),
+    );
+    const ruleVerdicts = { ...state.ruleVerdicts };
+    delete ruleVerdicts[ruleId];
+
+    set({ report, selectedRuleIds, ruleVerdicts });
+    persistReport(report, state.appInfo);
+    persistRuleVerdicts(state.appInfo, ruleVerdicts);
   },
   cleanRules: async (mode) => {
     const ids = get().selectedRuleIds;

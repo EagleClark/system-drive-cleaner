@@ -163,6 +163,10 @@ describe('清理建议', () => {
   it('规则类别树的节点可以勾选并清理', async () => {
     const user = userEvent.setup();
     renderWithAntd(<CleanupPage />);
+    const beforeBytes =
+      useCleanup
+        .getState()
+        .report?.items.find((item) => item.ruleId === 'npm-cache')?.bytes ?? 0;
 
     await user.click(screen.getByTestId('rule-tree-npm-cache'));
     expect(await screen.findByTestId('tree-review')).toBeInTheDocument();
@@ -189,6 +193,11 @@ describe('清理建议', () => {
     expect(
       screen.queryByTestId('tree-node-demo-rule-npm-cache-0'),
     ).not.toBeInTheDocument();
+    expect(
+      useCleanup
+        .getState()
+        .report?.items.find((item) => item.ruleId === 'npm-cache')?.bytes ?? 0,
+    ).toBeLessThan(beforeBytes);
   });
 
   it('回收站类别树保持只读，避免误删回收站目录', async () => {

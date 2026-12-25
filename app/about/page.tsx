@@ -35,7 +35,7 @@ export default function AboutPage() {
         actions={
           <div className="about-links">
             <span className="settings-version">
-              v{appInfo?.version ?? '0.11.1'}
+              v{appInfo?.version ?? '0.11.2'}
             </span>
             <Button
               type="primary"
