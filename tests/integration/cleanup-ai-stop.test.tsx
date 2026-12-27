@@ -8,7 +8,7 @@ import {
 } from '@/app/lib/api/cleaner';
 import { useCleanup } from '@/app/lib/store/cleanup';
 import { useLlm } from '@/app/lib/store/llm';
-import type { AiVerdict } from '@/app/lib/types';
+import type { LlmAnalyzeResult } from '@/app/lib/types';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
 vi.mock('@/app/lib/api/cleaner', async (importOriginal) => {
@@ -35,8 +35,8 @@ beforeEach(async () => {
 describe('AI 研判停止', () => {
   it('AI 研判全部期间可以停止并立即退出等待状态', async () => {
     const user = userEvent.setup();
-    let resolveAnalyze: (verdicts: AiVerdict[]) => void = () => {};
-    const pending = new Promise<AiVerdict[]>((resolve) => {
+    let resolveAnalyze: (result: LlmAnalyzeResult) => void = () => {};
+    const pending = new Promise<LlmAnalyzeResult>((resolve) => {
       resolveAnalyze = resolve;
     });
     mockedAnalyze.mockReturnValueOnce(pending);
@@ -55,7 +55,7 @@ describe('AI 研判停止', () => {
     expect(mockedCancel).toHaveBeenCalled();
 
     await act(async () => {
-      resolveAnalyze([]);
+      resolveAnalyze({ verdicts: [], warnings: [], skipped: 0 });
       await pending;
     });
   });

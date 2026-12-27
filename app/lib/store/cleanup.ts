@@ -2,22 +2,23 @@ import { create } from 'zustand';
 import {
   apiCancelScan,
   apiCancelLlmAnalyze,
-  apiCleanCandidates,
   apiCleanItems,
-  apiCleanRules,
   apiClearHistory,
   apiGetAppInfo,
   apiGetDriveInfo,
+  apiGetExcludedRules,
   apiGetHistory,
+  apiGetScanProgress,
   apiGetScanState,
   apiLlmAnalyze,
-  apiLlmAnalyzeItems,
+  apiSetExcludedRules,
   apiStartScan,
 } from '../api/cleaner';
 import { isTauriRuntime } from '../desktop';
 import { getErrorMessage } from '../format';
 import { defaultSelectedRuleIds } from '../rules';
 import { isLlmActive, useLlm } from './llm';
+import { useSettings } from './settings';
 import {
   clearScanCaches,
   hasAttemptedAutoScan,
@@ -36,17 +37,23 @@ import type {
   AppInfo,
   CleanResult,
   CleanTransport,
+  CleanedItemResult,
   CleanupItem,
   DriveInfo,
   HistoryEntry,
   LlmConfig,
-  RiskLevel,
+  LlmAnalyzeResult,
   ScanChecklistItem,
   ScanJobMode,
   ScanJobStatus,
   ScanReport,
   ScanStateSnapshot,
 } from '../types';
+
+export interface CandidateFailure {
+  failedCount: number;
+  at: number;
+}
 
 interface CleanupState {
   ready: boolean;
@@ -71,20 +78,18 @@ interface CleanupState {
   selectedRuleIds: string[];
   selectedCandidateIds: string[];
   history: HistoryEntry[];
+  excludedRuleIds: string[];
+  lastFailures: Record<string, CandidateFailure>;
   cleaning: boolean;
   analyzing: boolean;
   error: string | null;
   bootstrap: () => Promise<void>;
+  retryBootstrap: () => Promise<void>;
   scanAll: () => Promise<void>;
   scanOnlyCandidates: () => Promise<void>;
   cancelScan: () => void;
-  refreshDrive: () => Promise<void>;
-  refreshHistory: () => Promise<void>;
   toggleRule: (ruleId: string) => void;
-  selectSafeRules: () => void;
   setRuleSelection: (ruleIds: string[]) => void;
-  selectRuleGroup: (risk: RiskLevel) => void;
-  clearRuleGroup: (risk: RiskLevel) => void;
   clearRuleSelection: () => void;
   toggleCandidate: (candidateId: string) => void;
   setCandidateSelection: (candidateIds: string[]) => void;
@@ -94,24 +99,23 @@ interface CleanupState {
   unignoreCandidate: (candidateId: string) => void;
   restoreAllIgnoredCandidates: () => void;
   removeCandidateIds: (candidateIds: string[]) => void;
-  analyzeAll: (config: LlmConfig) => Promise<AiVerdict[] | null>;
-  analyzeRuleItems: (
-    config: LlmConfig,
-    ruleIds: string[],
-  ) => Promise<AiVerdict[] | null>;
+  applyCandidateCleanResult: (
+    candidateIds: string[],
+    result: CleanResult,
+  ) => { removed: string[]; kept: string[] };
+  dismissFailure: (candidateId: string) => void;
+  setExcludedRuleIds: (ruleIds: string[]) => Promise<void>;
   analyzeCandidates: (
     config: LlmConfig,
     candidateIds: string[],
-  ) => Promise<AiVerdict[] | null>;
-  analyzeAllUnified: (config: LlmConfig) => Promise<AiVerdict[] | null>;
+  ) => Promise<LlmAnalyzeResult | null>;
+  analyzeAllUnified: (config: LlmConfig) => Promise<LlmAnalyzeResult | null>;
   analyzeTreeCandidates: (
     config: LlmConfig,
     candidateIds: string[],
-  ) => Promise<AiVerdict[] | null>;
+  ) => Promise<LlmAnalyzeResult | null>;
   cancelAnalyze: () => void;
   applyRuleTreeCleanResult: (ruleId: string, result: CleanResult) => void;
-  cleanRules: (mode: CleanTransport) => Promise<CleanResult>;
-  cleanCandidates: (mode: CleanTransport) => Promise<CleanResult>;
   cleanSelection: (mode: CleanTransport) => Promise<CleanResult>;
   clearHistory: () => Promise<void>;
   clearError: () => void;
@@ -122,6 +126,13 @@ let cancelRequested = false;
 let scanPollGeneration = 0;
 let analysisGeneration = 0;
 const IGNORED_CANDIDATES_KEY = 'drivetidy-ignored-candidates';
+const SELECTION_KEY = 'purgepop-selection-v1';
+
+interface StoredSelection {
+  scannedAt: number;
+  ruleIds: string[];
+  candidateIds: string[];
+}
 
 const DATA_RESET = {
   ready: false,
@@ -146,6 +157,8 @@ const DATA_RESET = {
   selectedRuleIds: [],
   selectedCandidateIds: [],
   history: [],
+  excludedRuleIds: [],
+  lastFailures: {},
   cleaning: false,
   analyzing: false,
   error: null,
@@ -207,25 +220,104 @@ function persistRuleVerdicts(
   }
 }
 
-function ruleAiCandidate(item: CleanupItem): AiCandidate {
+function readStoredSelection(): StoredSelection | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(SELECTION_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<StoredSelection>;
+    if (
+      typeof parsed.scannedAt !== 'number' ||
+      !Array.isArray(parsed.ruleIds) ||
+      !Array.isArray(parsed.candidateIds)
+    ) {
+      return null;
+    }
+    return {
+      scannedAt: parsed.scannedAt,
+      ruleIds: parsed.ruleIds.filter(
+        (id): id is string => typeof id === 'string',
+      ),
+      candidateIds: parsed.candidateIds.filter(
+        (id): id is string => typeof id === 'string',
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSelection(
+  scannedAt: number,
+  ruleIds: string[],
+  candidateIds: string[],
+) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(
+      SELECTION_KEY,
+      JSON.stringify({ scannedAt, ruleIds, candidateIds } satisfies StoredSelection),
+    );
+  } catch {
+    // 会话存储不可用时仅保留内存中的选择。
+  }
+}
+
+function clearStoredSelection() {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.removeItem(SELECTION_KEY);
+  } catch {
+    // 忽略。
+  }
+}
+
+function filterReportByExclusions(
+  report: ScanReport,
+  excluded: string[],
+): ScanReport {
+  if (excluded.length === 0) {
+    return report;
+  }
+  const excludedSet = new Set(excluded);
+  const items = report.items.filter((item) => !excludedSet.has(item.ruleId));
+  if (items.length === report.items.length) {
+    return report;
+  }
   return {
-    id: item.ruleId,
-    name: item.title,
-    path: item.paths[0] ?? '',
-    kind: 'folder',
-    source: '清理规则',
-    sizeBytes: item.bytes,
-    fileCount: item.fileCount,
-    modifiedAt: item.newestModifiedAt,
-    ageDays:
-      item.newestModifiedAt > 0
-        ? Math.max(
-            0,
-            Math.floor((Date.now() - item.newestModifiedAt) / 86_400_000),
-          )
-        : 0,
-    extension: null,
+    ...report,
+    items,
+    totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    totalFiles: items.reduce((sum, item) => sum + item.fileCount, 0),
   };
+}
+
+function filterRuleSelection(ruleIds: string[], report: ScanReport | null) {
+  if (!report) {
+    return [];
+  }
+  const selectable = new Set(
+    report.items
+      .filter((item) => isSelectable(item, report.isAdmin))
+      .map((item) => item.ruleId),
+  );
+  return ruleIds.filter((id) => selectable.has(id));
+}
+
+function filterCandidateSelection(
+  candidateIds: string[],
+  candidates: AiCandidate[],
+) {
+  const available = new Set(candidates.map((candidate) => candidate.id));
+  return candidateIds.filter((id) => available.has(id));
 }
 
 function normalizeIgnoredCandidates(value: unknown): AiCandidate[] {
@@ -383,6 +475,7 @@ function applyScanSnapshot(
 ) {
   const current = useCleanup.getState();
   const running = snapshot.status === 'running';
+  const excluded = current.excludedRuleIds;
   const next: Partial<CleanupState> = {
     scanning: running,
     scanStatus: snapshot.status,
@@ -401,21 +494,42 @@ function applyScanSnapshot(
 
   if (snapshot.status === 'completed') {
     if (snapshot.mode !== 'candidates' && snapshot.report) {
-      const report = {
+      const rawReport = {
         ...snapshot.report,
         isAdmin: current.drive?.isAdmin ?? snapshot.report.isAdmin,
       };
+      const report = filterReportByExclusions(rawReport, excluded);
       const ruleIds = new Set(report.items.map((item) => item.ruleId));
       const preserved = options.preserveVerdicts ? current.ruleVerdicts : {};
       next.report = report;
-      next.selectedRuleIds = defaultSelectedRuleIds(report);
+      const stored = readStoredSelection();
+      const storedMatches =
+        stored !== null &&
+        report.scannedAt > 0 &&
+        stored.scannedAt === report.scannedAt;
+      if (storedMatches) {
+        next.selectedRuleIds = filterRuleSelection(stored.ruleIds, report);
+      } else if (
+        current.report?.scannedAt === report.scannedAt &&
+        current.selectedRuleIds.length > 0
+      ) {
+        next.selectedRuleIds = filterRuleSelection(
+          current.selectedRuleIds,
+          report,
+        );
+      } else {
+        next.selectedRuleIds = defaultSelectedRuleIds(report);
+      }
       next.ruleVerdicts = Object.fromEntries(
         Object.entries(preserved).filter(([id]) => ruleIds.has(id)),
       );
     }
 
     if (snapshot.candidates) {
-      const verdicts = options.preserveVerdicts ? current.verdicts : {};
+      const previousCandidateIds = new Set(
+        current.candidates.map((candidate) => candidate.id),
+      );
+      const verdicts = current.verdicts;
       const merged = mergeCandidates(
         snapshot.candidates,
         snapshot.report?.largeFiles ?? [],
@@ -428,9 +542,33 @@ function applyScanSnapshot(
       next.candidates = split.visible;
       next.ignoredCandidates = split.ignored;
       next.candidatesLoaded = true;
-      next.selectedCandidateIds = defaultSelectedCandidateIds(split.visible);
+      const scannedAt =
+        (next.report ?? current.report)?.scannedAt ?? 0;
+      const stored = readStoredSelection();
+      if (
+        stored !== null &&
+        scannedAt > 0 &&
+        stored.scannedAt === scannedAt
+      ) {
+        next.selectedCandidateIds = filterCandidateSelection(
+          stored.candidateIds,
+          split.visible,
+        );
+      } else if (
+        current.candidates.length > 0 &&
+        (next.report ?? current.report)?.scannedAt === current.report?.scannedAt
+      ) {
+        next.selectedCandidateIds = filterCandidateSelection(
+          current.selectedCandidateIds,
+          split.visible,
+        );
+      } else {
+        next.selectedCandidateIds = defaultSelectedCandidateIds(split.visible);
+      }
       next.verdicts = Object.fromEntries(
-        Object.entries(verdicts).filter(([id]) => available.has(id)),
+        Object.entries(verdicts).filter(
+          ([id]) => !previousCandidateIds.has(id) || available.has(id),
+        ),
       );
     }
 
@@ -449,7 +587,16 @@ function applyScanSnapshot(
 
   if (snapshot.status === 'completed') {
     const state = useCleanup.getState();
-    if (state.report) {
+    const scannedAt = state.report?.scannedAt ?? 0;
+    if (scannedAt > 0) {
+      writeStoredSelection(
+        scannedAt,
+        state.selectedRuleIds,
+        state.selectedCandidateIds,
+      );
+    }
+    // 只在报告确实更新时重写缓存，页面切换或重新接上同一次扫描不应刷新“缓存时间”。
+    if (state.report && state.report.scannedAt !== current.report?.scannedAt) {
       persistReport(state.report, state.appInfo);
     }
     persistRuleVerdicts(state.appInfo, state.ruleVerdicts);
@@ -467,23 +614,79 @@ function applyScanSnapshot(
   }
 }
 
+function waitForVisible(timeoutMs = 2000): Promise<void> {
+  if (typeof document === 'undefined' || !document.hidden) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearTimeout(timer);
+      resolve();
+    };
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        finish();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    const timer = setTimeout(finish, timeoutMs);
+  });
+}
+
+function pollIntervalFor(elapsedMs: number): number {
+  // 扫描前期逐项推进快，轮询密一些；后期放慢，减少 IPC 与克隆开销。
+  if (elapsedMs < 2000) {
+    return 180;
+  }
+  if (elapsedMs < 10_000) {
+    return 350;
+  }
+  return 600;
+}
+
 async function pollUntilTerminal(
   initial: ScanStateSnapshot,
   generation: number,
 ) {
   let snapshot = initial;
+  const startedAt = Date.now();
 
   while (snapshot.status === 'running' && generation === scanPollGeneration) {
-    await delay(140);
+    await waitForVisible();
     if (generation !== scanPollGeneration) {
       return;
     }
+    await delay(pollIntervalFor(Date.now() - startedAt));
+    if (generation !== scanPollGeneration) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.hidden) {
+      continue;
+    }
 
+    // 运行中只取轻量进度快照，避免每 ~200ms 克隆完整报告与候选列表。
+    const progress = await apiGetScanProgress();
+    if (generation !== scanPollGeneration) {
+      return;
+    }
+    if (progress.status === 'running') {
+      snapshot = progress;
+      applyScanSnapshot(progress);
+      continue;
+    }
+
+    // 到达终态后再取一次完整快照。
     snapshot = await apiGetScanState();
     if (generation !== scanPollGeneration) {
       return;
     }
-
     applyScanSnapshot(snapshot);
   }
 }
@@ -491,6 +694,12 @@ async function pollUntilTerminal(
 async function beginScan(mode: ScanJobMode) {
   const current = useCleanup.getState();
   if (current.scanning || current.cleaning) {
+    return;
+  }
+  if (current.analyzing) {
+    useCleanup.setState({
+      error: 'AI 正在研判，请先停止研判后再扫描。',
+    });
     return;
   }
 
@@ -532,6 +741,42 @@ async function beginScan(mode: ScanJobMode) {
   }
 }
 
+async function runAnalysis(
+  config: LlmConfig,
+  ids: string[],
+): Promise<LlmAnalyzeResult | null> {
+  const generation = ++analysisGeneration;
+  useCleanup.setState({ analyzing: true, error: null });
+
+  try {
+    const result = await apiLlmAnalyze(config, ids);
+    if (generation !== analysisGeneration) {
+      return null;
+    }
+    const state = useCleanup.getState();
+    const merged = { ...state.verdicts };
+    for (const verdict of result.verdicts) {
+      merged[verdict.id] = verdict;
+    }
+    useCleanup.setState({
+      verdicts: merged,
+      error:
+        result.warnings.length > 0 ? result.warnings.join(' ') : null,
+    });
+    persistCandidates(state.appInfo, state.candidates, merged);
+    return result;
+  } catch (error) {
+    if (generation === analysisGeneration) {
+      useCleanup.setState({ error: getErrorMessage(error) });
+    }
+    return null;
+  } finally {
+    if (generation === analysisGeneration) {
+      useCleanup.setState({ analyzing: false });
+    }
+  }
+}
+
 export const useCleanup = create<CleanupState>()((set, get) => ({
   ...DATA_RESET,
   bootstrap: () => {
@@ -541,12 +786,56 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
 
     bootstrapPromise = (async () => {
       try {
-        const [appInfo, drive, history, scanState] = await Promise.all([
+        const [appInfoResult, driveResult, historyResult, scanStateResult, excludedResult] =
+          await Promise.allSettled([
           apiGetAppInfo(),
           apiGetDriveInfo(),
           apiGetHistory(),
           apiGetScanState(),
+          apiGetExcludedRules(),
         ]);
+
+        if (appInfoResult.status === 'rejected') {
+          throw appInfoResult.reason;
+        }
+        const appInfo = appInfoResult.value;
+        const degraded: string[] = [];
+        const drive =
+          driveResult.status === 'fulfilled' ? driveResult.value : null;
+        if (driveResult.status === 'rejected') {
+          degraded.push(`无法读取 C 盘容量：${getErrorMessage(driveResult.reason)}`);
+        }
+        const history =
+          historyResult.status === 'fulfilled' ? historyResult.value : [];
+        if (historyResult.status === 'rejected') {
+          degraded.push(
+            `无法读取清理记录：${getErrorMessage(historyResult.reason)}`,
+          );
+        }
+        const scanState: ScanStateSnapshot =
+          scanStateResult.status === 'fulfilled'
+            ? scanStateResult.value
+            : {
+                scanId: 0,
+                mode: 'full',
+                status: 'idle',
+                startedAt: 0,
+                finishedAt: null,
+                items: [],
+                completedCount: 0,
+                totalCount: 0,
+                error: null,
+                report: null,
+                candidates: null,
+              };
+        if (scanStateResult.status === 'rejected') {
+          degraded.push(
+            `无法读取扫描任务状态：${getErrorMessage(scanStateResult.reason)}`,
+          );
+        }
+        const excludedRuleIds =
+          excludedResult.status === 'fulfilled' ? excludedResult.value : [];
+        const excludedSet = new Set(excludedRuleIds);
 
         const cached = readScanCache(appInfo.version);
         const cachedCandidates = readCandidateCache(appInfo.version, appInfo.sessionId);
@@ -554,8 +843,12 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           appInfo.version,
           appInfo.sessionId,
         );
+        const isAdmin = drive?.isAdmin ?? appInfo.isAdmin;
         let report = cached
-          ? { ...cached.report, isAdmin: drive.isAdmin }
+          ? filterReportByExclusions(
+              { ...cached.report, isAdmin },
+              excludedRuleIds,
+            )
           : null;
         let candidates = cachedCandidates?.candidates ?? [];
         let ignoredCandidates = readIgnoredCandidates();
@@ -566,7 +859,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         // 页面切换不会重启 Rust 任务；这里重新接上即可。
         if (scanState.status === 'completed') {
           if (scanState.report) {
-            report = { ...scanState.report, isAdmin: drive.isAdmin };
+            report = filterReportByExclusions(
+              { ...scanState.report, isAdmin },
+              excludedRuleIds,
+            );
           }
           if (scanState.candidates) {
             candidates = scanState.candidates;
@@ -574,7 +870,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           }
         } else if (scanState.status === 'running') {
           if (!report && scanState.report) {
-            report = { ...scanState.report, isAdmin: drive.isAdmin };
+            report = filterReportByExclusions(
+              { ...scanState.report, isAdmin },
+              excludedRuleIds,
+            );
           }
           if (!candidatesLoaded && scanState.candidates) {
             candidates = scanState.candidates;
@@ -596,6 +895,22 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         );
         writeIgnoredCandidates(ignoredCandidates);
 
+        // 恢复本页会话内保存的选择；只保留当前可选/可用项。
+        const storedSelection = readStoredSelection();
+        const selectionMatches =
+          storedSelection !== null &&
+          report !== null &&
+          report.scannedAt > 0 &&
+          storedSelection.scannedAt === report.scannedAt;
+        const selectedRuleIds = selectionMatches
+          ? filterRuleSelection(storedSelection!.ruleIds, report)
+          : report
+            ? defaultSelectedRuleIds(report)
+            : [];
+        const selectedCandidateIds = selectionMatches
+          ? filterCandidateSelection(storedSelection!.candidateIds, candidates)
+          : defaultSelectedCandidateIds(candidates);
+
         set({
           appInfo,
           drive,
@@ -606,11 +921,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           verdicts,
           ruleVerdicts,
           candidatesLoaded,
-          selectedRuleIds: report ? defaultSelectedRuleIds(report) : [],
-          selectedCandidateIds: defaultSelectedCandidateIds(candidates),
+          selectedRuleIds: selectedRuleIds.filter(
+            (id) => !excludedSet.has(id),
+          ),
+          selectedCandidateIds,
+          excludedRuleIds,
           ready: true,
           isDesktop: isTauriRuntime(),
-          error: null,
+          error: degraded.length > 0 ? degraded.join(' ') : null,
         });
         applyScanSnapshot(scanState, { preserveVerdicts: true });
 
@@ -623,9 +941,12 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         // 只有首次运行，或上次扫描已超过自动刷新期限时才自动扫描。
         // 页面间跳转和普通重新打开都会优先复用本机缓存。
         const currentReport = get().report;
+        const { autoScanDays } = useSettings.getState();
         const needsAutoScan =
           scanState.status === 'idle' &&
-          (!currentReport || !isScanFresh(currentReport.scannedAt));
+          autoScanDays > 0 &&
+          (!currentReport ||
+            !isScanFresh(currentReport.scannedAt, Date.now(), autoScanDays));
         const alreadyAttempted = hasAttemptedAutoScan(
           appInfo.version,
           appInfo.sessionId,
@@ -636,6 +957,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
           await get().scanAll();
         }
       } catch (error) {
+        bootstrapPromise = null;
         set({
           ready: true,
           error: getErrorMessage(error),
@@ -648,6 +970,11 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     })();
 
     return bootstrapPromise;
+  },
+  retryBootstrap: async () => {
+    bootstrapPromise = null;
+    set({ ready: false, error: null });
+    await get().bootstrap();
   },
   scanAll: async () => {
     await beginScan(hasActiveAiReview() ? 'full' : 'rules');
@@ -671,20 +998,110 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       // 取消失败时后端扫描最终结束，界面会自行恢复。
     });
   },
-  refreshDrive: async () => {
-    try {
-      const drive = await apiGetDriveInfo();
-      set({ drive });
-    } catch (error) {
-      set({ error: getErrorMessage(error) });
+  applyCandidateCleanResult: (candidateIds, result) => {
+    const state = get();
+    const requested = new Set(candidateIds);
+    const isKept = (item: CleanedItemResult) =>
+      Boolean(item.remaining) || item.failedCount > 0;
+    const keptItems = new Map(
+      result.items
+        .filter((item) => requested.has(item.id) && isKept(item))
+        .map((item) => [item.id, item]),
+    );
+    const removedIds = new Set(
+      result.items
+        .filter((item) => requested.has(item.id) && !isKept(item))
+        .map((item) => item.id),
+    );
+    // 后端未返回结果的请求项（例如已不存在）也视为已移除。
+    for (const id of requested) {
+      if (!keptItems.has(id)) {
+        removedIds.add(id);
+      }
     }
+    const removed = Array.from(removedIds);
+    const kept = Array.from(keptItems.keys());
+    const now = Date.now();
+
+    const candidates = state.candidates
+      .filter((candidate) => !removedIds.has(candidate.id))
+      .map((candidate) => {
+        const failure = keptItems.get(candidate.id);
+        if (!failure) {
+          return candidate;
+        }
+        return {
+          ...candidate,
+          sizeBytes: Math.max(0, candidate.sizeBytes - failure.bytes),
+          fileCount: Math.max(0, candidate.fileCount - failure.fileCount),
+        };
+      });
+    const verdicts = { ...state.verdicts };
+    for (const id of removed) {
+      delete verdicts[id];
+    }
+    const lastFailures: Record<string, CandidateFailure> = {
+      ...state.lastFailures,
+    };
+    for (const id of removed) {
+      delete lastFailures[id];
+    }
+    for (const [id, item] of keptItems) {
+      lastFailures[id] = { failedCount: item.failedCount || 1, at: now };
+    }
+    const report = state.report
+      ? removeLargeFiles(state.report, removedIds)
+      : state.report;
+    const selectedCandidateIds = state.selectedCandidateIds.filter(
+      (id) => !removedIds.has(id),
+    );
+
+    set({
+      candidates,
+      verdicts,
+      lastFailures,
+      report,
+      selectedCandidateIds,
+    });
+    persistCandidates(state.appInfo, candidates, verdicts);
+    if (report) {
+      persistReport(report, state.appInfo);
+    }
+    if (report && report.scannedAt > 0) {
+      writeStoredSelection(report.scannedAt, state.selectedRuleIds, selectedCandidateIds);
+    }
+    return { removed, kept };
   },
-  refreshHistory: async () => {
+  dismissFailure: (candidateId) => {
+    const lastFailures = { ...get().lastFailures };
+    if (!lastFailures[candidateId]) {
+      return;
+    }
+    delete lastFailures[candidateId];
+    set({ lastFailures });
+  },
+  setExcludedRuleIds: async (ruleIds) => {
     try {
-      const history = await apiGetHistory();
-      set({ history });
+      const normalized = await apiSetExcludedRules(ruleIds);
+      const state = get();
+      const report = state.report
+        ? filterReportByExclusions(state.report, normalized)
+        : state.report;
+      const selectedRuleIds = state.selectedRuleIds.filter(
+        (id) => !normalized.includes(id),
+      );
+      set({
+        excludedRuleIds: normalized,
+        report,
+        selectedRuleIds,
+        error: null,
+      });
+      if (report) {
+        persistReport(report, state.appInfo);
+      }
     } catch (error) {
       set({ error: getErrorMessage(error) });
+      throw error;
     }
   },
   toggleRule: (ruleId) => {
@@ -700,21 +1117,14 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       : [...state.selectedRuleIds, ruleId];
 
     set({ selectedRuleIds: selected });
-  },
-  selectSafeRules: () => {
     const report = get().report;
-    if (!report) {
-      return;
+    if (report && report.scannedAt > 0) {
+      writeStoredSelection(
+        report.scannedAt,
+        selected,
+        state.selectedCandidateIds,
+      );
     }
-
-    set({
-      selectedRuleIds: report.items
-        .filter(
-          (item) =>
-            isSelectable(item, report.isAdmin) && item.risk === 'safe',
-        )
-        .map((item) => item.ruleId),
-    });
   },
   setRuleSelection: (ruleIds) => {
     const report = get().report;
@@ -726,66 +1136,73 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         .filter((item) => isSelectable(item, report.isAdmin))
         .map((item) => item.ruleId),
     );
-    set({
-      selectedRuleIds: Array.from(new Set(ruleIds)).filter((id) =>
-        selectable.has(id),
-      ),
-    });
-  },
-  selectRuleGroup: (risk) => {
-    const report = get().report;
-    if (!report) {
-      return;
-    }
-
-    const groupIds = report.items
-      .filter(
-        (item) =>
-          item.risk === risk && isSelectable(item, report.isAdmin),
-      )
-      .map((item) => item.ruleId);
-
-    set((state) => ({
-      selectedRuleIds: Array.from(
-        new Set([...state.selectedRuleIds, ...groupIds]),
-      ),
-    }));
-  },
-  clearRuleGroup: (risk) => {
-    const report = get().report;
-    if (!report) {
-      return;
-    }
-
-    const groupIds = new Set(
-      report.items
-        .filter((item) => item.risk === risk)
-        .map((item) => item.ruleId),
+    const selected = Array.from(new Set(ruleIds)).filter((id) =>
+      selectable.has(id),
     );
-
-    set((state) => ({
-      selectedRuleIds: state.selectedRuleIds.filter(
-        (id) => !groupIds.has(id),
-      ),
-    }));
+    set({
+      selectedRuleIds: selected,
+    });
+    if (report.scannedAt > 0) {
+      writeStoredSelection(
+        report.scannedAt,
+        selected,
+        get().selectedCandidateIds,
+      );
+    }
   },
-  clearRuleSelection: () => set({ selectedRuleIds: [] }),
+  clearRuleSelection: () => {
+    set({ selectedRuleIds: [] });
+    const state = get();
+    if (state.report && state.report.scannedAt > 0) {
+      writeStoredSelection(
+        state.report.scannedAt,
+        [],
+        state.selectedCandidateIds,
+      );
+    }
+  },
   toggleCandidate: (candidateId) => {
-    set((state) => ({
-      selectedCandidateIds: state.selectedCandidateIds.includes(candidateId)
-        ? state.selectedCandidateIds.filter((id) => id !== candidateId)
-        : [...state.selectedCandidateIds, candidateId],
-    }));
+    const state = get();
+    const selectedCandidateIds = state.selectedCandidateIds.includes(
+      candidateId,
+    )
+      ? state.selectedCandidateIds.filter((id) => id !== candidateId)
+      : [...state.selectedCandidateIds, candidateId];
+    set({ selectedCandidateIds });
+    if (state.report && state.report.scannedAt > 0) {
+      writeStoredSelection(
+        state.report.scannedAt,
+        state.selectedRuleIds,
+        selectedCandidateIds,
+      );
+    }
   },
   setCandidateSelection: (candidateIds) => {
-    const available = new Set(get().candidates.map((candidate) => candidate.id));
-    set({
-      selectedCandidateIds: Array.from(new Set(candidateIds)).filter((id) =>
-        available.has(id),
-      ),
-    });
+    const state = get();
+    const available = new Set(state.candidates.map((candidate) => candidate.id));
+    const selectedCandidateIds = Array.from(new Set(candidateIds)).filter(
+      (id) => available.has(id),
+    );
+    set({ selectedCandidateIds });
+    if (state.report && state.report.scannedAt > 0) {
+      writeStoredSelection(
+        state.report.scannedAt,
+        state.selectedRuleIds,
+        selectedCandidateIds,
+      );
+    }
   },
-  clearCandidateSelection: () => set({ selectedCandidateIds: [] }),
+  clearCandidateSelection: () => {
+    const state = get();
+    set({ selectedCandidateIds: [] });
+    if (state.report && state.report.scannedAt > 0) {
+      writeStoredSelection(
+        state.report.scannedAt,
+        state.selectedRuleIds,
+        [],
+      );
+    }
+  },
   ignoreCandidateObject: (candidate) => {
     const state = get();
     const existing = state.candidates.find((item) => item.id === candidate.id);
@@ -830,14 +1247,16 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const ignoredCandidates = state.ignoredCandidates.filter(
       (item) => item.id !== candidateId,
     );
+    const treeSource =
+      candidate.source === '目录树' ||
+      candidate.source === '规则树' ||
+      candidate.source === '清理规则';
     const candidates =
-      candidate.source === '目录树'
+      treeSource || state.candidates.some((item) => item.id === candidateId)
         ? state.candidates
-        : state.candidates.some((item) => item.id === candidateId)
-          ? state.candidates
-          : [...state.candidates, candidate].sort(
-              (left, right) => right.sizeBytes - left.sizeBytes,
-            );
+        : [...state.candidates, candidate].sort(
+            (left, right) => right.sizeBytes - left.sizeBytes,
+          );
 
     set({ candidates, ignoredCandidates });
     writeIgnoredCandidates(ignoredCandidates);
@@ -852,7 +1271,12 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     const byId = new Map<string, AiCandidate>();
     for (const candidate of [
       ...state.candidates,
-      ...state.ignoredCandidates.filter((item) => item.source !== '目录树'),
+      ...state.ignoredCandidates.filter(
+        (item) =>
+          item.source !== '目录树' &&
+          item.source !== '规则树' &&
+          item.source !== '清理规则',
+      ),
     ]) {
       byId.set(candidate.id, candidate);
     }
@@ -886,96 +1310,6 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       persistReport(report, state.appInfo);
     }
   },
-  analyzeAll: async (config) => {
-    if (get().analyzing) {
-      return null;
-    }
-
-    const ids = get()
-      .candidates.filter(
-        (candidate) =>
-          candidate.kind !== 'folder' &&
-          candidate.source !== '大目录' &&
-          candidate.source !== '目录树',
-      )
-      .map((candidate) => candidate.id);
-
-    if (ids.length === 0) {
-      set({
-        error: get().candidatesLoaded
-          ? '没有待研判的候选项。'
-          : 'AI 候选列表尚未加载，请先重新查找候选。',
-      });
-      return null;
-    }
-
-    const generation = ++analysisGeneration;
-    set({ analyzing: true, error: null });
-
-    try {
-      const verdicts = await apiLlmAnalyze(config, ids);
-      if (generation !== analysisGeneration) {
-        return null;
-      }
-      const merged = { ...get().verdicts };
-      for (const verdict of verdicts) {
-        merged[verdict.id] = verdict;
-      }
-      set({ verdicts: merged });
-      persistCandidates(get().appInfo, get().candidates, merged);
-      return verdicts;
-    } catch (error) {
-      if (generation === analysisGeneration) {
-        set({ error: getErrorMessage(error) });
-      }
-      return null;
-    } finally {
-      if (generation === analysisGeneration) {
-        set({ analyzing: false });
-      }
-    }
-  },
-  analyzeRuleItems: async (config, ruleIds) => {
-    if (get().analyzing) {
-      return null;
-    }
-
-    const report = get().report;
-    const items = report?.items.filter((item) => ruleIds.includes(item.ruleId)) ?? [];
-    if (items.length === 0) {
-      set({ error: '没有可研判的清理建议项。' });
-      return null;
-    }
-
-    const generation = ++analysisGeneration;
-    set({ analyzing: true, error: null });
-
-    try {
-      const verdicts = await apiLlmAnalyzeItems(
-        config,
-        items.map(ruleAiCandidate),
-      );
-      if (generation !== analysisGeneration) {
-        return null;
-      }
-      const merged = { ...get().ruleVerdicts };
-      for (const verdict of verdicts) {
-        merged[verdict.id] = verdict;
-      }
-      set({ ruleVerdicts: merged });
-      persistRuleVerdicts(get().appInfo, merged);
-      return verdicts;
-    } catch (error) {
-      if (generation === analysisGeneration) {
-        set({ error: getErrorMessage(error) });
-      }
-      return null;
-    } finally {
-      if (generation === analysisGeneration) {
-        set({ analyzing: false });
-      }
-    }
-  },
   analyzeCandidates: async (config, candidateIds) => {
     if (get().analyzing) {
       return null;
@@ -991,31 +1325,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
-    const generation = ++analysisGeneration;
-    set({ analyzing: true, error: null });
-
-    try {
-      const verdicts = await apiLlmAnalyze(config, ids);
-      if (generation !== analysisGeneration) {
-        return null;
-      }
-      const merged = { ...get().verdicts };
-      for (const verdict of verdicts) {
-        merged[verdict.id] = verdict;
-      }
-      set({ verdicts: merged });
-      persistCandidates(get().appInfo, get().candidates, merged);
-      return verdicts;
-    } catch (error) {
-      if (generation === analysisGeneration) {
-        set({ error: getErrorMessage(error) });
-      }
-      return null;
-    } finally {
-      if (generation === analysisGeneration) {
-        set({ analyzing: false });
-      }
-    }
+    return runAnalysis(config, ids);
   },
   analyzeAllUnified: async (config) => {
     if (get().analyzing) {
@@ -1036,31 +1346,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
-    const generation = ++analysisGeneration;
-    set({ analyzing: true, error: null });
-
-    try {
-      const verdicts = await apiLlmAnalyze(config, candidateIds);
-      if (generation !== analysisGeneration) {
-        return null;
-      }
-      const mergedCandidates = { ...get().verdicts };
-      for (const verdict of verdicts) {
-        mergedCandidates[verdict.id] = verdict;
-      }
-      set({ verdicts: mergedCandidates });
-      persistCandidates(get().appInfo, get().candidates, mergedCandidates);
-      return verdicts;
-    } catch (error) {
-      if (generation === analysisGeneration) {
-        set({ error: getErrorMessage(error) });
-      }
-      return null;
-    } finally {
-      if (generation === analysisGeneration) {
-        set({ analyzing: false });
-      }
-    }
+    return runAnalysis(config, candidateIds);
   },
   analyzeTreeCandidates: async (config, candidateIds) => {
     if (get().analyzing) {
@@ -1072,31 +1358,7 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
       return null;
     }
 
-    const generation = ++analysisGeneration;
-    set({ analyzing: true, error: null });
-
-    try {
-      const verdicts = await apiLlmAnalyze(config, ids);
-      if (generation !== analysisGeneration) {
-        return null;
-      }
-      const merged = { ...get().verdicts };
-      for (const verdict of verdicts) {
-        merged[verdict.id] = verdict;
-      }
-      set({ verdicts: merged });
-      persistCandidates(get().appInfo, get().candidates, merged);
-      return verdicts;
-    } catch (error) {
-      if (generation === analysisGeneration) {
-        set({ error: getErrorMessage(error) });
-      }
-      return null;
-    } finally {
-      if (generation === analysisGeneration) {
-        set({ analyzing: false });
-      }
-    }
+    return runAnalysis(config, ids);
   },
   cancelAnalyze: () => {
     if (!get().analyzing) {
@@ -1141,113 +1403,6 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     persistReport(report, state.appInfo);
     persistRuleVerdicts(state.appInfo, ruleVerdicts);
   },
-  cleanRules: async (mode) => {
-    const ids = get().selectedRuleIds;
-
-    if (ids.length === 0) {
-      const message = '请先选择要清理的项目。';
-      set({ error: message });
-      throw new Error(message);
-    }
-
-    set({ cleaning: true, error: null });
-
-    try {
-      const result = await apiCleanRules(ids, mode === 'permanent');
-      const state = get();
-
-      if (state.report) {
-        const updated = applyRuleCleanResult(state.report, result);
-        const completed = new Set(
-          result.items
-            .filter((item) => item.failedCount === 0)
-            .map((item) => item.id),
-        );
-        const selectedRuleIds = state.selectedRuleIds.filter(
-          (id) => !completed.has(id),
-        );
-
-        set({ report: updated, selectedRuleIds });
-        persistReport(updated, state.appInfo);
-      }
-
-      const [driveResult, historyResult] = await Promise.allSettled([
-        apiGetDriveInfo(),
-        apiGetHistory(),
-      ]);
-
-      if (driveResult.status === 'fulfilled') {
-        set({ drive: driveResult.value });
-      }
-      if (historyResult.status === 'fulfilled') {
-        set({ history: historyResult.value });
-      }
-
-      return result;
-    } catch (error) {
-      set({ error: getErrorMessage(error) });
-      throw error;
-    } finally {
-      set({ cleaning: false });
-    }
-  },
-  cleanCandidates: async (mode) => {
-    const ids = get().selectedCandidateIds;
-
-    if (ids.length === 0) {
-      const message = '请先选择要清理的候选项。';
-      set({ error: message });
-      throw new Error(message);
-    }
-
-    set({ cleaning: true, error: null });
-
-    try {
-      const result = await apiCleanCandidates(ids, mode === 'permanent');
-      const removed = new Set(ids);
-
-      set((state) => {
-        const verdicts = { ...state.verdicts };
-        for (const id of ids) {
-          delete verdicts[id];
-        }
-
-        return {
-          candidates: state.candidates.filter(
-            (candidate) => !removed.has(candidate.id),
-          ),
-          selectedCandidateIds: [],
-          verdicts,
-          report: state.report
-            ? removeLargeFiles(state.report, removed)
-            : state.report,
-        };
-      });
-      persistCandidates(get().appInfo, get().candidates, get().verdicts);
-      if (get().report) {
-        persistReport(get().report!, get().appInfo);
-      }
-
-      const [driveResult, historyResult] = await Promise.allSettled([
-        apiGetDriveInfo(),
-        apiGetHistory(),
-      ]);
-
-      if (driveResult.status === 'fulfilled') {
-        set({ drive: driveResult.value });
-      }
-      if (historyResult.status === 'fulfilled') {
-        set({ history: historyResult.value });
-      }
-
-      return result;
-    } catch (error) {
-      set({ error: getErrorMessage(error) });
-      throw error;
-    } finally {
-      set({ cleaning: false });
-    }
-  },
   cleanSelection: async (mode) => {
     const state = get();
     const ruleIds = state.selectedRuleIds;
@@ -1270,13 +1425,11 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         mode === 'permanent',
       );
       const current = get();
-      const candidateSet = new Set(candidateIds);
 
       if (current.report) {
-        const updated = removeLargeFiles(
-          applyRuleCleanResult(current.report, result),
-          candidateSet,
-        );
+        // 规则项按本次结果扣减；候选项目（含大文件）统一交给
+        // applyCandidateCleanResult 处理，失败项会保留在报告中。
+        const updated = applyRuleCleanResult(current.report, result);
         const cleanedRuleIds = new Set(
           result.items
             .filter(
@@ -1297,22 +1450,9 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
         persistRuleVerdicts(current.appInfo, ruleVerdicts);
       }
 
-      set((previous) => {
-        const verdicts = { ...previous.verdicts };
-        for (const id of candidateIds) {
-          delete verdicts[id];
-        }
-        return {
-          candidates: previous.candidates.filter(
-            (candidate) => !candidateSet.has(candidate.id),
-          ),
-          selectedCandidateIds: previous.selectedCandidateIds.filter(
-            (id) => !candidateSet.has(id),
-          ),
-          verdicts,
-        };
-      });
-      persistCandidates(get().appInfo, get().candidates, get().verdicts);
+      if (candidateIds.length > 0) {
+        get().applyCandidateCleanResult(candidateIds, result);
+      }
 
       const [driveResult, historyResult] = await Promise.allSettled([
         apiGetDriveInfo(),
@@ -1338,8 +1478,10 @@ export const useCleanup = create<CleanupState>()((set, get) => ({
     try {
       await apiClearHistory();
       set({ history: [] });
+      clearStoredSelection();
     } catch (error) {
       set({ error: getErrorMessage(error) });
+      throw error;
     }
   },
   clearError: () => set({ error: null }),
@@ -1349,7 +1491,9 @@ export function resetCleanupStore() {
   bootstrapPromise = null;
   cancelRequested = false;
   scanPollGeneration += 1;
+  analysisGeneration += 1;
   clearScanCaches();
+  clearStoredSelection();
   writeIgnoredCandidates([]);
   useCleanup.setState(DATA_RESET);
 }

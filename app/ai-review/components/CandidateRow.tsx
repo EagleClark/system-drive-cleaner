@@ -35,6 +35,7 @@ function VerdictIcon({ verdict }: { verdict: AiVerdict['verdict'] | 'none' }) {
 export function CandidateRow({
   candidate,
   verdict,
+  failure,
   checked,
   disabled,
   onToggle,
@@ -46,6 +47,7 @@ export function CandidateRow({
 }: {
   candidate: AiCandidate;
   verdict?: AiVerdict;
+  failure?: { failedCount: number; at: number };
   checked: boolean;
   disabled: boolean;
   onToggle: (candidateId: string) => void;
@@ -100,12 +102,24 @@ export function CandidateRow({
           >
             {candidate.source}
           </span>
+          {failure ? (
+            <span
+              className="candidate-failure"
+              title="上次清理时有项目被占用或无法删除，已保留在此，可再次勾选重试"
+            >
+              上次跳过 {formatCount(failure.failedCount)} 项
+            </span>
+          ) : null}
         </div>
         <code className="candidate-path">{candidate.path}</code>
         <div className="candidate-meta">
           <span>{formatBytes(candidate.sizeBytes)}</span>
           <span className="meta-dot" />
-          <span>最近变化 {formatAge(candidate.ageDays)}前</span>
+          <span>
+            {candidate.ageDays > 0
+              ? `最近变化 ${formatAge(candidate.ageDays)}前`
+              : '最近刚刚变化'}
+          </span>
           <span className="meta-dot" />
           <span>{formatCount(candidate.fileCount)} 个文件</span>
         </div>

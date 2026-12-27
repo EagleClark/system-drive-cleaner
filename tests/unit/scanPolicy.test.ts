@@ -19,4 +19,12 @@ describe('扫描刷新策略', () => {
     expect(SCAN_AUTO_REFRESH_DAYS).toBe(7);
     expect(nextAutoScanAt(now)).toBe(now + SCAN_AUTO_REFRESH_MS);
   });
+
+  it('支持自定义的自动扫描间隔，0 表示从不自动扫描', () => {
+    expect(isScanFresh(now - 60_000, now, 1)).toBe(true);
+    expect(isScanFresh(now - 2 * 24 * 60 * 60 * 1000, now, 1)).toBe(false);
+    expect(nextAutoScanAt(now, 30)).toBe(now + 30 * 24 * 60 * 60 * 1000);
+    expect(isScanFresh(now - 60_000, now, 0)).toBe(false);
+    expect(nextAutoScanAt(now, 0)).toBeNull();
+  });
 });

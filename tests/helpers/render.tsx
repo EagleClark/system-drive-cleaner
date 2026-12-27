@@ -5,6 +5,7 @@ import { resetDemoState } from '@/app/lib/demo/demoData';
 import { resetDemoScanState } from '@/app/lib/demo/demoScan';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
 import { resetLlmStore, useLlm } from '@/app/lib/store/llm';
+import { resetSettingsStore, useSettings } from '@/app/lib/store/settings';
 
 export function renderWithAntd(ui: ReactElement) {
   return render(
@@ -18,6 +19,8 @@ export async function prepareDemoState() {
   resetDemoScanState();
   resetCleanupStore();
   resetLlmStore();
+  resetSettingsStore();
+  useSettings.getState().init();
   useLlm.getState().initLlm();
   resetDemoState();
   await useCleanup.getState().bootstrap();

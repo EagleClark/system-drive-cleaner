@@ -6,7 +6,7 @@ import { apiLlmAnalyze, apiTreeChildren } from '@/app/lib/api/cleaner';
 import { demoCandidates, demoTreeChildren } from '@/app/lib/demo/demoData';
 import { useLlm } from '@/app/lib/store/llm';
 import { useCleanup } from '@/app/lib/store/cleanup';
-import type { AiVerdict } from '@/app/lib/types';
+import type { LlmAnalyzeResult } from '@/app/lib/types';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
 vi.mock('@/app/lib/api/cleaner', async (importOriginal) => {
@@ -29,8 +29,8 @@ beforeEach(async () => {
 describe('目录树 AI 研判加载状态', () => {
   it('显示当前节点、发送数量和等待状态，完成后清除', async () => {
     const user = userEvent.setup();
-    let resolveAnalyze: (verdicts: AiVerdict[]) => void = () => {};
-    const pending = new Promise<AiVerdict[]>((resolve) => {
+    let resolveAnalyze: (result: LlmAnalyzeResult) => void = () => {};
+    const pending = new Promise<LlmAnalyzeResult>((resolve) => {
       resolveAnalyze = resolve;
     });
     mockedAnalyze.mockReturnValueOnce(pending);
@@ -53,15 +53,19 @@ describe('目录树 AI 研判加载状态', () => {
     expect(loading).toHaveTextContent('正在研判第 1–5 项（共 5 项）');
 
     await act(async () => {
-      resolveAnalyze([
-        {
-          id: 'demo-tree-hf',
-          verdict: 'delete',
-          confidence: 0.9,
-          reason: '旧模型缓存',
-          risk: 'medium',
-        },
-      ]);
+      resolveAnalyze({
+        verdicts: [
+          {
+            id: 'demo-tree-hf',
+            verdict: 'delete',
+            confidence: 0.9,
+            reason: '旧模型缓存',
+            risk: 'medium',
+          },
+        ],
+        warnings: [],
+        skipped: 0,
+      });
       await pending;
     });
 
@@ -88,15 +92,17 @@ describe('目录树 AI 研判加载状态', () => {
       extension: null,
     }));
     mockedTreeChildren.mockResolvedValueOnce({ items, truncated: false });
-    mockedAnalyze.mockImplementation(async (_config, ids) =>
-      ids.map((id) => ({
+    mockedAnalyze.mockImplementation(async (_config, ids) => ({
+      verdicts: ids.map((id) => ({
         id,
         verdict: 'review' as const,
         confidence: 0.5,
         reason: '测试',
         risk: 'medium' as const,
       })),
-    );
+      warnings: [],
+      skipped: 0,
+    }));
 
     const root = demoCandidates().find(
       (candidate) => candidate.id === 'demo-cand-8',
@@ -144,15 +150,19 @@ describe('目录树 AI 研判加载状态', () => {
 
   it('关闭目录树后重新打开仍保留已完成的研判结论', async () => {
     const user = userEvent.setup();
-    mockedAnalyze.mockResolvedValue([
-      {
-        id: 'demo-tree-hf',
-        verdict: 'delete',
-        confidence: 0.9,
-        reason: '旧模型缓存',
-        risk: 'medium',
-      },
-    ]);
+    mockedAnalyze.mockResolvedValue({
+      verdicts: [
+        {
+          id: 'demo-tree-hf',
+          verdict: 'delete',
+          confidence: 0.9,
+          reason: '旧模型缓存',
+          risk: 'medium',
+        },
+      ],
+      warnings: [],
+      skipped: 0,
+    });
     const root = demoCandidates().find(
       (candidate) => candidate.id === 'demo-cand-8',
     );
@@ -178,8 +188,8 @@ describe('目录树 AI 研判加载状态', () => {
 
   it('目录树研判期间可以停止', async () => {
     const user = userEvent.setup();
-    let resolveAnalyze: (verdicts: AiVerdict[]) => void = () => {};
-    const pending = new Promise<AiVerdict[]>((resolve) => {
+    let resolveAnalyze: (result: LlmAnalyzeResult) => void = () => {};
+    const pending = new Promise<LlmAnalyzeResult>((resolve) => {
       resolveAnalyze = resolve;
     });
     mockedAnalyze.mockReturnValueOnce(pending);
@@ -201,7 +211,7 @@ describe('目录树 AI 研判加载状态', () => {
     expect(useCleanup.getState().analyzing).toBe(false);
 
     await act(async () => {
-      resolveAnalyze([]);
+      resolveAnalyze({ verdicts: [], warnings: [], skipped: 0 });
       await pending;
     });
   });

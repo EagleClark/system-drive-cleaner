@@ -183,6 +183,7 @@ impl CandidateCollector {
     }
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn push(
     &mut self,
     path: &Path,
@@ -207,6 +208,7 @@ impl CandidateCollector {
     );
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn push_with_risk(
     &mut self,
     path: &Path,
@@ -527,7 +529,7 @@ pub fn scan_large_files_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, St
   }
 
   let mut files = collector.candidates;
-  files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  files.sort_by_key(|candidate| std::cmp::Reverse(candidate.size_bytes));
   files.truncate(LARGE_FILE_SCAN_LIMIT);
   Ok(files)
 }
@@ -567,7 +569,7 @@ fn is_hidden_directory(name: &str, metadata: &fs::Metadata) -> bool {
   #[cfg(windows)]
   {
     use std::os::windows::fs::MetadataExt;
-    return metadata.file_attributes() & 2 != 0;
+    metadata.file_attributes() & 2 != 0
   }
 
   #[cfg(not(windows))]
@@ -664,22 +666,22 @@ fn finish_candidates(
   files: Vec<AiCandidate>,
 ) -> Vec<AiCandidate> {
   let mut cache = dedupe_candidates(cache);
-  cache.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  cache.sort_by_key(|candidate| std::cmp::Reverse(candidate.size_bytes));
   cache.truncate(CACHE_CANDIDATE_LIMIT);
 
   let mut large_directories = dedupe_candidates(large_directories);
-  large_directories.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  large_directories.sort_by_key(|candidate| std::cmp::Reverse(candidate.size_bytes));
   large_directories.truncate(LARGE_DIR_CANDIDATE_LIMIT);
 
   let mut files = dedupe_candidates(files);
-  files.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  files.sort_by_key(|candidate| std::cmp::Reverse(candidate.size_bytes));
   files.truncate(FILE_CANDIDATE_LIMIT);
 
   let mut combined = cache;
   combined.extend(large_directories);
   combined.extend(files);
   let mut combined = dedupe_candidates(combined);
-  combined.sort_by(|left, right| right.size_bytes.cmp(&left.size_bytes));
+  combined.sort_by_key(|candidate| std::cmp::Reverse(candidate.size_bytes));
   combined.truncate(TOTAL_CANDIDATE_LIMIT);
   combined
 }
@@ -900,7 +902,7 @@ fn ensure_safe_candidate(path: &Path) -> Result<(), String> {
 
   if let Some(local) = env_path("LOCALAPPDATA") {
     let normalized = normalize_for_compare(path);
-    for name in ["DriveTidy", "PurgePop"] {
+    for name in ["DriveTidy", "PurgePop", "com.eagleclark.drivetidy"] {
       let app_data = normalize_for_compare(&local.join(name));
       if path_is_same_or_ancestor(&app_data, &normalized) {
         return Err("不能清理 C: 删删乐 自己的数据目录。".into());
@@ -942,7 +944,7 @@ pub fn tree_children(store: &CandidateStore, parent_id: &str) -> Result<AiTreeCh
   let now = now_millis();
   let own_data: Vec<String> = env_path("LOCALAPPDATA")
     .map(|local| {
-      ["DriveTidy", "PurgePop"]
+      ["DriveTidy", "PurgePop", "com.eagleclark.drivetidy"]
         .iter()
         .map(|name| normalize_lexical(&local.join(name)))
         .collect()
@@ -1074,6 +1076,7 @@ pub fn clean_candidates(
         file_count: item_files,
         failed_count: failures.count,
         mode: "permanent".into(),
+        remaining: path.exists(),
       });
     }
   } else {
@@ -1100,6 +1103,7 @@ pub fn clean_candidates(
         file_count: 0,
         failed_count: failures[index].count,
         mode: "recycle".into(),
+        remaining: path.exists(),
       });
     }
 
@@ -1137,6 +1141,7 @@ pub fn clean_candidates(
         file_count: item_files,
         failed_count: failures[index].count,
         mode: "recycle".into(),
+        remaining: !success,
       });
       total_bytes = total_bytes.saturating_add(item_bytes);
       total_files = total_files.saturating_add(item_files);
@@ -1151,7 +1156,12 @@ pub fn clean_candidates(
     }
   }
 
-  store.remove(ids);
+  let removed: Vec<String> = items
+    .iter()
+    .filter(|item| !item.remaining)
+    .map(|item| item.id.clone())
+    .collect();
+  store.remove(&removed);
 
   Ok(CleanResult {
     bytes: total_bytes,
@@ -1225,6 +1235,7 @@ pub fn clean_rule_tree_candidates_detailed(
               file_count: item_files,
               failed_count: failures.count,
               mode: if permanent { "permanent" } else { "recycle" }.into(),
+              remaining: failures.count > 0,
             });
           }
         }
@@ -1246,10 +1257,16 @@ pub fn clean_rule_tree_candidates_detailed(
       file_count: item_files,
       failed_count: failures.count,
       mode: if permanent { "permanent" } else { "recycle" }.into(),
+      remaining: path.exists(),
     });
   }
 
-  store.remove(ids);
+  let removed: Vec<String> = items
+    .iter()
+    .filter(|item| !item.remaining)
+    .map(|item| item.id.clone())
+    .collect();
+  store.remove(&removed);
 
   let result = CleanResult {
     bytes: total_bytes,

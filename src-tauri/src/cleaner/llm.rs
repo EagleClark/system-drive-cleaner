@@ -1,5 +1,5 @@
 use crate::cleaner::platform::env_path;
-use crate::cleaner::types::{AiCandidate, AiVerdict, LlmConfig};
+use crate::cleaner::types::{AiCandidate, AiVerdict, LlmAnalyzeResult, LlmConfig};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -148,6 +148,10 @@ fn gemini_model(model: &str) -> Result<&str, String> {
 }
 
 fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String> {
+  if let Some(error) = insecure_key_endpoint(config) {
+    return Err(error);
+  }
+
   let mut builder = Client::builder()
     .timeout(timeout)
     .user_agent(format!("PurgePop/{}", env!("CARGO_PKG_VERSION")));
@@ -165,6 +169,44 @@ fn build_client(config: &LlmConfig, timeout: Duration) -> Result<Client, String>
   builder
     .build()
     .map_err(|error| format!("无法初始化 HTTP 客户端：{error}"))
+}
+
+fn endpoint_host(endpoint: &str) -> Option<String> {
+  let rest = endpoint
+    .trim()
+    .to_lowercase();
+  let rest = rest
+    .strip_prefix("http://")
+    .or_else(|| rest.strip_prefix("https://"))?;
+  let authority = rest.split('/').next().unwrap_or("");
+  if authority.starts_with('[') {
+    return authority
+      .split(']')
+      .next()
+      .map(|host| format!("{host}]"));
+  }
+  Some(authority.split(':').next().unwrap_or("").to_string())
+}
+
+/// 明文 http 端点且已填写 API Key 时拒绝发送，避免 Key 以明文在网络上传输。
+fn insecure_key_endpoint(config: &LlmConfig) -> Option<String> {
+  let endpoint = config.endpoint.trim().to_lowercase();
+  if !endpoint.starts_with("http://") || config.api_key.trim().is_empty() {
+    return None;
+  }
+  let host = endpoint_host(&endpoint)?;
+  let local = matches!(
+    host.as_str(),
+    "localhost" | "127.0.0.1" | "::1" | "[::1]" | "0.0.0.0"
+  ) || host.ends_with(".local");
+  if local {
+    None
+  } else {
+    Some(
+      "接口地址使用明文 http:// 且已填写 API Key，为避免 Key 明文传输，请改用 https:// 或本机地址。"
+        .into(),
+    )
+  }
 }
 
 fn request_headers(
@@ -781,7 +823,7 @@ async fn analyze_chunk(
 pub async fn analyze(
   config: &LlmConfig,
   candidates: &[AiCandidate],
-) -> Result<Vec<AiVerdict>, String> {
+) -> Result<LlmAnalyzeResult, String> {
   reset_analysis_cancel();
   if candidates.is_empty() {
     return Err("没有待研判的候选项。".into());
@@ -794,14 +836,44 @@ pub async fn analyze(
   let url = chat_url(config)?;
   let client = build_client(config, Duration::from_secs(120))?;
   let mut by_id: HashMap<String, AiVerdict> = HashMap::new();
+  let mut warnings: Vec<String> = Vec::new();
+  let mut skipped = 0usize;
+  let started = std::time::Instant::now();
+  let total_deadline = Duration::from_secs(600);
 
-  for chunk in candidates.chunks(CANDIDATES_PER_REQUEST) {
+  for (index, chunk) in candidates.chunks(CANDIDATES_PER_REQUEST).enumerate() {
     if analysis_cancelled() {
       return Err(CANCELLED_MESSAGE.into());
     }
-    let verdicts = analyze_chunk(&client, &url, config, chunk).await?;
-    for verdict in verdicts {
-      by_id.entry(verdict.id.clone()).or_insert(verdict);
+    if started.elapsed() > total_deadline {
+      let remaining = candidates.len() - index * CANDIDATES_PER_REQUEST;
+      skipped += remaining;
+      warnings.push(format!(
+        "研判超过总时限，剩余 {remaining} 项已跳过。"
+      ));
+      break;
+    }
+
+    match analyze_chunk(&client, &url, config, chunk).await {
+      Ok(verdicts) => {
+        for verdict in verdicts {
+          by_id.entry(verdict.id.clone()).or_insert(verdict);
+        }
+      }
+      Err(error) => {
+        if error == CANCELLED_MESSAGE {
+          return Err(error);
+        }
+        skipped += chunk.len();
+        if warnings.len() < 5 {
+          warnings.push(format!(
+            "第 {} 批（{} 项）研判失败，已跳过：{}",
+            index + 1,
+            chunk.len(),
+            error
+          ));
+        }
+      }
     }
   }
 
@@ -811,10 +883,21 @@ pub async fn analyze(
     .collect();
 
   if verdicts.is_empty() {
-    return Err("AI 返回内容中没有可用的研判结果。".into());
+    return if warnings.is_empty() {
+      Err("AI 返回内容中没有可用的研判结果。".into())
+    } else {
+      Err(format!(
+        "AI 返回内容中没有可用的研判结果。{}",
+        warnings.join(" ")
+      ))
+    };
   }
 
-  Ok(verdicts)
+  Ok(LlmAnalyzeResult {
+    verdicts,
+    warnings,
+    skipped,
+  })
 }
 
 fn collect_models(value: &Value, models: &mut Vec<String>, seen: &mut HashSet<String>) {
@@ -1217,7 +1300,7 @@ This note is not JSON: {}"#;
     };
     let candidates = vec![candidate("cand-1")];
 
-    let verdicts = analyze(&config, &candidates).await.unwrap();
+    let verdicts = analyze(&config, &candidates).await.unwrap().verdicts;
     server.join().unwrap();
 
     assert_eq!(verdicts.len(), 1);
@@ -1330,7 +1413,7 @@ This note is not JSON: {}"#;
       api_key: "test-key".into(),
       proxy: None,
     };
-    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "delete");
@@ -1371,7 +1454,7 @@ This note is not JSON: {}"#;
     let candidates: Vec<_> = (1..=9)
       .map(|index| candidate(&format!("cand-{index}")))
       .collect();
-    let verdicts = analyze(&config, &candidates).await.unwrap();
+    let verdicts = analyze(&config, &candidates).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 9);
   }
@@ -1438,7 +1521,7 @@ This note is not JSON: {}"#;
       api_key: String::new(),
       proxy: None,
     };
-    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "delete");
@@ -1493,7 +1576,7 @@ This note is not JSON: {}"#;
       api_key: "test-key".into(),
       proxy: None,
     };
-    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "delete");
@@ -1544,7 +1627,7 @@ This note is not JSON: {}"#;
       api_key: "test-key".into(),
       proxy: None,
     };
-    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "keep");
@@ -1598,7 +1681,7 @@ This note is not JSON: {}"#;
       api_key: "test-key".into(),
       proxy: None,
     };
-    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap();
+    let verdicts = analyze(&config, &[candidate("cand-1")]).await.unwrap().verdicts;
     server.join().unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "review");

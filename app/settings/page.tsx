@@ -8,18 +8,38 @@ import {
   CloudDownloadOutlined,
   DownOutlined,
   ExperimentOutlined,
+  EyeInvisibleOutlined,
   KeyOutlined,
   LinkOutlined,
+  MoonOutlined,
+  RollbackOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  SunOutlined,
   StopOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import { App, AutoComplete, Button, Checkbox, Input, Modal, Select, Switch } from 'antd';
+import {
+  App,
+  AutoComplete,
+  Button,
+  Checkbox,
+  Input,
+  Modal,
+  Segmented,
+  Select,
+  Switch,
+} from 'antd';
 import { apiLlmModels, apiLlmTest } from '../lib/api/cleaner';
 import { formatDateTime, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
+import {
+  AUTO_SCAN_DAY_OPTIONS,
+  useSettings,
+} from '../lib/store/settings';
+import { useTheme, type ThemePreference } from '../lib/store/theme';
+import { CLEANUP_RULES, RISK_META } from '../lib/rules';
 import { requestScanFlow } from '../lib/scanFlow';
 import { LoadingPanel } from '../components/LoadingPanel';
 import { PageIntro } from '../components/PageIntro';
@@ -104,6 +124,14 @@ function SettingsForm() {
   const drive = useCleanup((state) => state.drive);
   const scanning = useCleanup((state) => state.scanning);
   const cancelScan = useCleanup((state) => state.cancelScan);
+  const excludedRuleIds = useCleanup((state) => state.excludedRuleIds);
+  const setExcludedRuleIds = useCleanup((state) => state.setExcludedRuleIds);
+  const cleanMode = useSettings((state) => state.cleanMode);
+  const setCleanMode = useSettings((state) => state.setCleanMode);
+  const autoScanDays = useSettings((state) => state.autoScanDays);
+  const setAutoScanDays = useSettings((state) => state.setAutoScanDays);
+  const themePreference = useTheme((state) => state.preference);
+  const setThemePreference = useTheme((state) => state.setPreference);
 
   const [config, setConfig] = useState<LlmConfig>(savedConfig);
   const [enabled, setEnabled] = useState(savedEnabled);
@@ -251,16 +279,25 @@ function SettingsForm() {
     setPickedModels(checked ? [...fetchedModels] : []);
   };
 
-  const nextScanText = !report
-    ? '首次打开应用时自动扫描'
-    : isScanFresh(report.scannedAt)
-      ? formatDateTime(nextAutoScanAt(report.scannedAt))
-      : '扫描结果已过期，请手动扫描';
+  const nextAutoScan = report
+    ? nextAutoScanAt(report.scannedAt, autoScanDays)
+    : null;
+  const [now] = useState(() => Date.now());
+  const nextScanText =
+    autoScanDays <= 0
+      ? '已关闭自动扫描（只会手动扫描）'
+      : !report
+        ? '首次打开应用时自动扫描'
+        : isScanFresh(report.scannedAt, now, autoScanDays) &&
+            nextAutoScan !== null
+          ? formatDateTime(nextAutoScan)
+          : '扫描结果已过期，请手动扫描';
 
   return (
     <div className="app-page settings-page">
       <PageIntro
         title={PAGE_TITLE}
+        description="这里管理与清理相关的本机设置：AI 连接、清理偏好与系统权限。更改会立即保存到本机。"
       />
 
       <ScanStrip />
@@ -314,6 +351,7 @@ function SettingsForm() {
               spellCheck={false}
               data-testid="llm-endpoint"
             />
+            <span className="field-hint">{protocolCopy.endpointHint}</span>
           </div>
 
           <div className="settings-field">
@@ -429,7 +467,11 @@ function SettingsForm() {
                   <strong>上次扫描</strong>
                   <span>
                     {report ? formatDateTime(report.scannedAt) : '尚未扫描'}
-                    {report && !isScanFresh(report.scannedAt) ? '（已过期）' : ''}
+                    {report &&
+                    autoScanDays > 0 &&
+                    !isScanFresh(report.scannedAt, now, autoScanDays)
+                      ? '（已过期）'
+                      : ''}
                   </span>
                 </div>
               </div>
@@ -472,6 +514,103 @@ function SettingsForm() {
             <div className="settings-panel-head">
               <div className="settings-panel-title">
                 <span className="settings-icon">
+                  <RollbackOutlined />
+                </span>
+                <div>
+                  <h2>清理偏好</h2>
+                </div>
+              </div>
+            </div>
+
+            <div className="settings-field">
+              <label id="default-clean-mode-label">默认清理方式</label>
+              <Segmented
+                aria-labelledby="default-clean-mode-label"
+                value={cleanMode}
+                onChange={(value) =>
+                  setCleanMode(value as typeof cleanMode)
+                }
+                options={[
+                  { value: 'recycle', label: '移入回收站' },
+                  { value: 'permanent', label: '永久删除' },
+                ]}
+                data-testid="settings-clean-mode"
+              />
+              <span className="field-hint">
+                默认移入回收站；选择永久删除时，每次清理都会要求勾选确认。
+              </span>
+            </div>
+
+            <div className="settings-field">
+              <label id="auto-scan-label">自动扫描</label>
+              <Select<number>
+                aria-labelledby="auto-scan-label"
+                value={autoScanDays}
+                onChange={setAutoScanDays}
+                options={AUTO_SCAN_DAY_OPTIONS.map((days) => ({
+                  value: days,
+                  label:
+                    days === 0
+                      ? '从不自动扫描'
+                      : days === 1
+                        ? '每天检查一次'
+                        : `每 ${days} 天检查一次`,
+                }))}
+                data-testid="settings-auto-scan"
+              />
+              <span className="field-hint">
+                自动扫描只读取磁盘占用，不会自动清理任何文件。
+              </span>
+            </div>
+          </section>
+
+          <section className="panel settings-panel reveal reveal-delay-2">
+            <div className="settings-panel-head">
+              <div className="settings-panel-title">
+                <span className="settings-icon">
+                  {themePreference === 'dark' ? (
+                    <MoonOutlined />
+                  ) : (
+                    <SunOutlined />
+                  )}
+                </span>
+                <div>
+                  <h2>外观</h2>
+                </div>
+              </div>
+            </div>
+
+            <div className="settings-field">
+              <label id="theme-preference-label">主题</label>
+              <Segmented<ThemePreference>
+                aria-labelledby="theme-preference-label"
+                value={themePreference}
+                onChange={setThemePreference}
+                options={[
+                  { value: 'system', label: '跟随系统' },
+                  {
+                    value: 'light',
+                    label: '浅色',
+                    icon: <SunOutlined />,
+                  },
+                  {
+                    value: 'dark',
+                    label: '深色',
+                    icon: <MoonOutlined />,
+                  },
+                ]}
+                data-testid="settings-theme"
+              />
+              <span className="field-hint">
+                跟随系统时，会随 Windows 的深浅色设置自动切换。
+              </span>
+            </div>
+          </section>
+
+          <section className="panel settings-panel reveal reveal-delay-2">
+            <div className="settings-panel-head">
+              <div className="settings-panel-title">
+                <span className="settings-icon">
                   <SafetyCertificateOutlined />
                 </span>
                 <div>
@@ -492,6 +631,56 @@ function SettingsForm() {
           </section>
         </div>
       </div>
+
+      <section className="panel settings-panel settings-exclusions reveal">
+        <div className="settings-panel-head">
+          <div className="settings-panel-title">
+            <span className="settings-icon">
+              <EyeInvisibleOutlined />
+            </span>
+            <div>
+              <h2>排除的清理项目</h2>
+            </div>
+          </div>
+          <span className="settings-version">
+            已排除 {excludedRuleIds.length} / {CLEANUP_RULES.length}
+          </span>
+        </div>
+        <p className="field-hint settings-exclusions-hint">
+          勾选表示「永不扫描、永不清理」该规则。适合想自己保留的缓存（例如开发工具缓存或回收站）。排除只会让程序少做，不会增加任何删除范围；取消排除后重新扫描即可再次看到该规则。
+        </p>
+        <div className="exclusion-grid">
+          {CLEANUP_RULES.map((rule) => {
+            const excluded = excludedRuleIds.includes(rule.id);
+            return (
+              <div
+                key={rule.id}
+                className={`exclusion-item${excluded ? ' is-excluded' : ''}`}
+              >
+                <Checkbox
+                  checked={excluded}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                      ? [...excludedRuleIds, rule.id]
+                      : excludedRuleIds.filter((id) => id !== rule.id);
+                    void setExcludedRuleIds(next).catch((error) => {
+                      message.error(getErrorMessage(error));
+                    });
+                  }}
+                  data-testid={`exclusion-${rule.id}`}
+                >
+                  <span className="exclusion-main">
+                    <strong>{rule.title}</strong>
+                    <span>
+                      {RISK_META[rule.risk].label} · {rule.tags.join(' / ')}
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <Modal
         open={modelPickerOpen}

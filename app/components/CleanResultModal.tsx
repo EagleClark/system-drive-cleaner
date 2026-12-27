@@ -1,8 +1,15 @@
 'use client';
 
-import { CheckCircleFilled, HistoryOutlined, WarningFilled } from '@ant-design/icons';
-import { Button, Modal } from 'antd';
-import { formatBytes, formatCount } from '../lib/format';
+import { useState } from 'react';
+import {
+  CheckCircleFilled,
+  HistoryOutlined,
+  RollbackOutlined,
+  WarningFilled,
+} from '@ant-design/icons';
+import { App, Button, Modal } from 'antd';
+import { apiOpenRecycleBin } from '../lib/api/cleaner';
+import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
 import { navigateTo } from '../lib/navigation';
 import type { CleanResult } from '../lib/types';
 
@@ -15,6 +22,9 @@ export function CleanResultModal({
   result: CleanResult | null;
   onClose: () => void;
 }) {
+  const { message } = App.useApp();
+  const [openingRecycleBin, setOpeningRecycleBin] = useState(false);
+
   if (!result) {
     return null;
   }
@@ -24,6 +34,18 @@ export function CleanResultModal({
     (item) => item.mode === 'permanent' || item.mode === 'empty_recycle_bin',
   );
   const hasFailures = result.failedCount > 0;
+  const failedItems = result.items.filter((item) => item.failedCount > 0);
+
+  const handleOpenRecycleBin = async () => {
+    setOpeningRecycleBin(true);
+    try {
+      await apiOpenRecycleBin();
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    } finally {
+      setOpeningRecycleBin(false);
+    }
+  };
 
   return (
     <Modal
@@ -57,15 +79,63 @@ export function CleanResultModal({
             : ''}
         </p>
 
+        {failedItems.length > 0 ? (
+          <div className="result-failures">
+            <div className="result-failures-head">
+              <WarningFilled />
+              <span>被跳过的项目（仍保留在列表中，可稍后重试）</span>
+            </div>
+            <ul className="result-failures-list">
+              {failedItems.slice(0, 8).map((item) => (
+                <li key={item.id}>
+                  <span>{item.title}</span>
+                  <strong>跳过 {formatCount(item.failedCount)}</strong>
+                </li>
+              ))}
+              {failedItems.length > 8 ? (
+                <li className="result-failures-more">
+                  还有 {formatCount(failedItems.length - 8)} 项未列出
+                </li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
+
         {result.messages.length > 0 ? (
           <div className="result-messages">
-            {result.messages.slice(0, 8).map((message, index) => (
-              <div key={`${message}-${index}`}>{message}</div>
+            {result.messages.slice(0, 8).map((text, index) => (
+              <div key={`${text}-${index}`}>{text}</div>
             ))}
+            {result.messages.length > 8 ? (
+              <div className="result-messages-more">
+                还有 {formatCount(result.messages.length - 8)} 条提示
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {hasRecycled ? (
+          <div className="result-recycle-hint">
+            <RollbackOutlined />
+            <span>
+              被移入回收站的内容可以在回收站中还原；确认不再需要后清空回收站即可释放空间。
+            </span>
           </div>
         ) : null}
 
         <div className="result-actions">
+          {hasRecycled ? (
+            <Button
+              icon={<RollbackOutlined />}
+              loading={openingRecycleBin}
+              onClick={() => {
+                void handleOpenRecycleBin();
+              }}
+              data-testid="open-recycle-bin"
+            >
+              打开回收站
+            </Button>
+          ) : null}
           <Button
             icon={<HistoryOutlined />}
             onClick={() => {

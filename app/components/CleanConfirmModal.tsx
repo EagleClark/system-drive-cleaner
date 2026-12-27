@@ -30,6 +30,7 @@ export function CleanConfirmModal({
   onModeChange,
   requireAck,
   processing,
+  error,
   onCancel,
   onConfirm,
 }: {
@@ -40,6 +41,7 @@ export function CleanConfirmModal({
   onModeChange: (mode: CleanTransport) => void;
   requireAck: boolean;
   processing: boolean;
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -63,6 +65,7 @@ export function CleanConfirmModal({
           onModeChange={onModeChange}
           requireAck={requireAck}
           processing={processing}
+          error={error ?? null}
           onCancel={onCancel}
           onConfirm={onConfirm}
         />
@@ -77,6 +80,7 @@ function ConfirmBody({
   onModeChange,
   requireAck,
   processing,
+  error,
   onCancel,
   onConfirm,
 }: {
@@ -85,6 +89,7 @@ function ConfirmBody({
   onModeChange: (mode: CleanTransport) => void;
   requireAck: boolean;
   processing: boolean;
+  error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -126,6 +131,11 @@ function ConfirmBody({
         <div className="confirm-mode-row">
           <div>
             <div className="confirm-mode-label">清理方式</div>
+            <div className="confirm-mode-hint">
+              {mode === 'permanent'
+                ? '永久删除不可恢复，需要勾选确认。'
+                : '移入回收站，可在清空回收站前恢复。'}
+            </div>
           </div>
           <ModeControl value={mode} onChange={onModeChange} disabled={processing} />
         </div>
@@ -182,6 +192,13 @@ function ConfirmBody({
                 ? '正在移入回收站，文件较多时可能需要一点时间，请勿关闭窗口。'
                 : '正在永久删除，请勿关闭窗口。较大的文件夹可能需要一点时间。'}
             </span>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="confirm-error" role="alert" data-testid="confirm-error">
+            <ExclamationCircleFilled />
+            <span>{error}</span>
           </div>
         ) : null}
 

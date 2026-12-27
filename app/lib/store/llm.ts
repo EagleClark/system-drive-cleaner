@@ -60,7 +60,28 @@ function readStoredState(): {
       enabled?: boolean;
     };
 
-    const config = { ...DEFAULT_LLM_CONFIG, ...(parsed.config ?? {}) };
+    const source = parsed.config ?? {};
+    const config: LlmConfig = {
+      protocol: PROTOCOLS.includes(source.protocol as LlmProtocol)
+        ? (source.protocol as LlmProtocol)
+        : DEFAULT_LLM_CONFIG.protocol,
+      endpoint:
+        typeof source.endpoint === 'string'
+          ? source.endpoint
+          : DEFAULT_LLM_CONFIG.endpoint,
+      model:
+        typeof source.model === 'string'
+          ? source.model
+          : DEFAULT_LLM_CONFIG.model,
+      apiKey:
+        typeof source.apiKey === 'string'
+          ? source.apiKey
+          : DEFAULT_LLM_CONFIG.apiKey,
+      proxy:
+        typeof source.proxy === 'string'
+          ? source.proxy
+          : DEFAULT_LLM_CONFIG.proxy,
+    };
     if (!PROTOCOLS.includes(config.protocol)) {
       config.protocol = 'openai';
     }
@@ -102,6 +123,7 @@ function isLocalEndpoint(endpoint: string): boolean {
     return (
       url.hostname === 'localhost' ||
       url.hostname === '127.0.0.1' ||
+      url.hostname === '[::1]' ||
       url.hostname === '::1' ||
       url.hostname === '0.0.0.0' ||
       url.hostname.endsWith('.local')

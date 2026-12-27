@@ -8,6 +8,7 @@ import type {
 import { demoCandidates, demoScanReport } from './demoData';
 
 const STEP_MS = 80;
+const STORAGE_KEY = 'purgepop-demo-scan-v1';
 
 let state = idleScanState();
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,6 +36,62 @@ function idleScanState(): ScanStateSnapshot {
 
 function cloneState(): ScanStateSnapshot {
   return JSON.parse(JSON.stringify(state)) as ScanStateSnapshot;
+}
+
+function persist() {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // 会话存储不可用时仅保留当前页面的演示任务。
+  }
+}
+
+function clearPersisted() {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // 忽略。
+  }
+}
+
+/**
+ * 浏览器演示模式没有 Rust 后台线程；把正在进行的任务写进 sessionStorage，
+ * 这样整页跳转后也能像桌面端一样接上同一次扫描。
+ */
+function restorePersisted() {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return;
+    }
+    const saved = JSON.parse(raw) as ScanStateSnapshot;
+    if (!saved || typeof saved.scanId !== 'number' || !Array.isArray(saved.items)) {
+      return;
+    }
+    state = saved;
+    if (state.status !== 'running') {
+      return;
+    }
+    activeMode = state.mode;
+    pendingReport = demoScanReport();
+    pendingCandidates = demoCandidates();
+    currentItem = state.items.findIndex((item) => item.status === 'running');
+    const firstPending = state.items.findIndex((item) => item.status === 'pending');
+    nextItem = firstPending < 0 ? state.items.length : firstPending;
+    timer = setTimeout(step, STEP_MS);
+  } catch {
+    // 损坏的演示任务状态直接丢弃。
+    clearPersisted();
+  }
 }
 
 function stopTimer() {
@@ -140,6 +197,7 @@ function finishScan() {
       : previousCandidates.filter((candidate) => candidate.source !== '大文件');
   state.candidates = [...nextLargeFiles, ...nextAiCandidates];
   state.completedCount = state.totalCount;
+  persist();
 }
 
 function step() {
@@ -156,6 +214,7 @@ function step() {
     currentItem = nextItem;
     nextItem += 1;
     state.items[currentItem].status = 'running';
+    persist();
     timer = setTimeout(step, STEP_MS);
     return;
   }
@@ -189,6 +248,7 @@ export function demoStartScan(mode: ScanJobMode): ScanStateSnapshot {
     report: state.report,
     candidates: state.candidates,
   };
+  persist();
   timer = setTimeout(step, STEP_MS);
 
   return cloneState();
@@ -211,6 +271,7 @@ export function demoCancelScan() {
       item.status = 'cancelled';
     }
   }
+  persist();
 }
 
 export function resetDemoScanState() {
@@ -220,4 +281,7 @@ export function resetDemoScanState() {
   pendingCandidates = [];
   nextItem = 0;
   currentItem = -1;
+  clearPersisted();
 }
+
+restorePersisted();

@@ -12,7 +12,6 @@ import {
   demoRuleTreeChildren,
   demoTreeChildren,
   demoVerdicts,
-  demoVerdictsForAny,
 } from '../demo/demoData';
 import {
   demoCancelScan,
@@ -20,14 +19,13 @@ import {
   demoStartScan,
 } from '../demo/demoScan';
 import type {
-  AiCandidate,
   AiTreeChildren,
-  AiVerdict,
   AppInfo,
   CleanResult,
   DriveInfo,
   HistoryEntry,
   LlmConfig,
+  LlmAnalyzeResult,
   ScanJobMode,
   ScanStateSnapshot,
 } from '../types';
@@ -66,6 +64,17 @@ export async function apiGetScanState(): Promise<ScanStateSnapshot> {
     return invokeDesktop<ScanStateSnapshot>('get_scan_state');
   }
   return demoGetScanState();
+}
+
+/**
+ * 轻量进度快照：不含 report 与 candidates，轮询扫描进度时使用。
+ */
+export async function apiGetScanProgress(): Promise<ScanStateSnapshot> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<ScanStateSnapshot>('get_scan_progress');
+  }
+  const snapshot = demoGetScanState();
+  return { ...snapshot, report: null, candidates: null };
 }
 
 export async function apiCancelScan(): Promise<void> {
@@ -130,27 +139,23 @@ export async function apiCleanItems(
 export async function apiLlmAnalyze(
   config: LlmConfig,
   candidateIds: string[],
-): Promise<AiVerdict[]> {
+): Promise<LlmAnalyzeResult> {
   if (isTauriRuntime()) {
-    return invokeDesktop<AiVerdict[]>('llm_analyze', {
+    const result = await invokeDesktop<LlmAnalyzeResult>('llm_analyze', {
       config,
       candidateIds,
     });
+    return {
+      verdicts: result?.verdicts ?? [],
+      warnings: result?.warnings ?? [],
+      skipped: result?.skipped ?? 0,
+    };
   }
-  return demoVerdicts(candidateIds);
-}
-
-export async function apiLlmAnalyzeItems(
-  config: LlmConfig,
-  candidates: AiCandidate[],
-): Promise<AiVerdict[]> {
-  if (isTauriRuntime()) {
-    return invokeDesktop<AiVerdict[]>('llm_analyze_items', {
-      config,
-      candidates,
-    });
-  }
-  return demoVerdictsForAny(candidates.map((candidate) => candidate.id));
+  return {
+    verdicts: demoVerdicts(candidateIds),
+    warnings: [],
+    skipped: 0,
+  };
 }
 
 export async function apiCancelLlmAnalyze(): Promise<void> {
@@ -216,6 +221,66 @@ export async function apiRevealPath(path: string): Promise<void> {
     throw new Error('浏览器演示模式无法打开本机资源管理器。');
   }
   await invokeDesktop<void>('reveal_path', { path });
+}
+
+export async function apiOpenRecycleBin(): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('浏览器演示模式无法打开回收站。');
+  }
+  await invokeDesktop<void>('open_recycle_bin');
+}
+
+export async function apiExportTextFile(
+  fileName: string,
+  content: string,
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error('浏览器演示模式无法导出文件。');
+  }
+  return invokeDesktop<string>('export_text_file', { fileName, content });
+}
+
+const DEMO_EXCLUDED_RULES_KEY = 'purgepop-demo-excluded-rules';
+
+function readDemoExcludedRules(): string[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(DEMO_EXCLUDED_RULES_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function apiGetExcludedRules(): Promise<string[]> {
+  if (isTauriRuntime()) {
+    return invokeDesktop<string[]>('get_excluded_rules');
+  }
+  return readDemoExcludedRules();
+}
+
+export async function apiSetExcludedRules(ids: string[]): Promise<string[]> {
+  if (isTauriRuntime()) {
+    const normalized = await invokeDesktop<string[]>('set_excluded_rules', {
+      ruleIds: ids,
+    });
+    return normalized ?? [];
+  }
+  const unique = Array.from(new Set(ids)).sort();
+  try {
+    window.localStorage.setItem(
+      DEMO_EXCLUDED_RULES_KEY,
+      JSON.stringify(unique),
+    );
+  } catch {
+    // 本地存储不可用时仅保留当前会话的排除项。
+  }
+  return unique;
 }
 
 export async function apiOpenExternal(url: string): Promise<void> {

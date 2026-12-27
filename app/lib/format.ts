@@ -5,17 +5,39 @@ export function formatBytes(bytes: number, fractionDigits?: number): string {
     return '0 B';
   }
 
-  const exponent = Math.min(
+  let exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     UNITS.length - 1,
   );
-  const value = bytes / 1024 ** exponent;
-  const digits = fractionDigits ?? (exponent === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2);
+  let value = bytes / 1024 ** exponent;
+  let digits = fractionDigits ?? 2;
+
+  // 按最大精度取整后再决定显示精度；取整后达到 1024 时进位到下一个单位，
+  // 避免出现 “1024 MB”“1024 GB” 这类不规范的数字。
+  for (let round = 0; round < 3; round += 1) {
+    let candidateDigits = fractionDigits ?? 2;
+    if (fractionDigits === undefined) {
+      const roundedAtMax = Number(value.toFixed(2));
+      candidateDigits =
+        exponent === 0 ? 0 : roundedAtMax >= 100 ? 0 : roundedAtMax >= 10 ? 1 : 2;
+    }
+    const rounded = Number(value.toFixed(candidateDigits));
+    if (exponent < UNITS.length - 1 && rounded >= 1024) {
+      exponent += 1;
+      value = bytes / 1024 ** exponent;
+      continue;
+    }
+    digits = candidateDigits;
+    break;
+  }
 
   return `${value.toFixed(digits)} ${UNITS[exponent]}`;
 }
 
 export function formatCount(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '0';
+  }
   return new Intl.NumberFormat('zh-CN').format(Math.max(0, Math.round(value)));
 }
 
@@ -26,19 +48,21 @@ export function formatPercent(value: number, digits = 1): string {
   return `${value.toFixed(digits)}%`;
 }
 
+const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatDateTime(timestamp: number): string {
-  if (!timestamp) {
+  if (!Number.isFinite(timestamp) || !timestamp) {
     return '—';
   }
 
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(timestamp));
+  return dateTimeFormatter.format(new Date(timestamp));
 }
 
 export function formatDuration(milliseconds: number): string {
@@ -47,15 +71,21 @@ export function formatDuration(milliseconds: number): string {
   }
 
   if (milliseconds < 1000) {
-    return `${Math.round(milliseconds)} ms`;
+    const rounded = Math.round(milliseconds);
+    if (rounded < 1000) {
+      return `${rounded} ms`;
+    }
   }
 
-  const seconds = milliseconds / 1000;
-  if (seconds < 60) {
-    return `${seconds.toFixed(1)} 秒`;
+  const tenths = Math.round(milliseconds / 100) / 10;
+  if (tenths < 60) {
+    return `${tenths.toFixed(1)} 秒`;
   }
 
-  return `${Math.floor(seconds / 60)} 分 ${Math.round(seconds % 60)} 秒`;
+  const totalSeconds = Math.round(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes} 分 ${seconds} 秒`;
 }
 
 export function formatAge(days: number): string {

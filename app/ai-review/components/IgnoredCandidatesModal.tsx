@@ -61,7 +61,11 @@ export function IgnoredCandidatesModal({
                   <div className="ignored-meta">
                     <span>{formatBytes(candidate.sizeBytes)}</span>
                     <span className="meta-dot" />
-                    <span>最近变化 {formatAge(candidate.ageDays)}前</span>
+                    <span>
+                      {candidate.ageDays > 0
+                        ? `最近变化 ${formatAge(candidate.ageDays)}前`
+                        : '最近刚刚变化'}
+                    </span>
                     <span className="meta-dot" />
                     <span>{formatCount(candidate.fileCount)} 个文件</span>
                   </div>

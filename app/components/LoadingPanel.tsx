@@ -9,7 +9,7 @@ export function LoadingPanel({
   action?: ReactNode;
 }) {
   return (
-    <div className="loading-panel reveal">
+    <div className="loading-panel" role="status" aria-live="polite">
       <LoadingOutlined spin />
       <span>{label}</span>
       {action ? <div className="loading-panel-action">{action}</div> : null}

@@ -36,7 +36,7 @@ export default function AboutPage() {
         actions={
           <div className="about-links">
             <span className="settings-version">
-              v{appInfo?.version ?? '0.12.0'}
+            v{appInfo?.version ?? '0.13.0'}
             </span>
             <Button
               type="primary"
@@ -101,6 +101,10 @@ export default function AboutPage() {
             </li>
             <li>
               模型列表与“不处理清单”也只保存在本机 WebView 的 localStorage 中，不会上传。
+            </li>
+            <li>
+              清理偏好、主题、自动扫描间隔与排除的清理项目同样只保存在本机；排除项保存在{' '}
+              <code>%LOCALAPPDATA%\PurgePop\exclusions.json</code>。
             </li>
             <li>不收集遥测，不要求登录，没有 C: PurgePop 自营服务器。</li>
             <li>任何 AI 建议都不会自动勾选或删除，必须由你确认。</li>

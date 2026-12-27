@@ -50,7 +50,7 @@ pub fn load_from_file(path: &Path) -> Vec<HistoryEntry> {
   };
 
   let mut entries: Vec<HistoryEntry> = serde_json::from_str(&contents).unwrap_or_default();
-  entries.sort_by(|left, right| right.timestamp.cmp(&left.timestamp));
+  entries.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp));
   entries.truncate(100);
   entries
 }

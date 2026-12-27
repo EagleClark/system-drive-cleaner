@@ -108,6 +108,8 @@ export interface CleanedItemResult {
   fileCount: number;
   failedCount: number;
   mode: 'permanent' | 'recycle' | 'empty_recycle_bin';
+  /** 清理后目标路径是否仍然存在（部分失败或被占用时为 true）。 */
+  remaining?: boolean;
 }
 
 export interface CleanResult {
@@ -157,6 +159,12 @@ export interface AiVerdict {
   confidence: number;
   reason: string;
   risk: 'low' | 'medium' | 'high';
+}
+
+export interface LlmAnalyzeResult {
+  verdicts: AiVerdict[];
+  warnings: string[];
+  skipped?: number;
 }
 
 export type LlmProtocol =

@@ -8,6 +8,7 @@ import DashboardPage from '@/app/page';
 import SettingsPage from '@/app/settings/page';
 import { useLlm } from '@/app/lib/store/llm';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
+import { navigateTo } from '@/app/lib/navigation';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
 const { routerReplace } = vi.hoisted(() => ({ routerReplace: vi.fn() }));
@@ -42,7 +43,7 @@ describe('空间概览', () => {
   });
 
   it('扫描进行中会自动进入清理建议页', async () => {
-    routerReplace.mockClear();
+    vi.mocked(navigateTo).mockClear();
     useCleanup.setState({
       scanning: true,
       scanStatus: 'running',
@@ -52,7 +53,7 @@ describe('空间概览', () => {
     renderWithAntd(<DashboardPage />);
 
     await waitFor(() => {
-      expect(routerReplace).toHaveBeenCalledWith('/cleanup');
+      expect(navigateTo).toHaveBeenCalledWith('/cleanup');
     });
   });
 });
@@ -71,6 +72,24 @@ describe('清理建议', () => {
     expect(screen.getByTestId('candidate-checkbox-demo-large-2')).not.toBeChecked();
     expect(screen.queryByTestId('rule-tree-hibernation-file')).not.toBeInTheDocument();
     expect(screen.getByTestId('rule-tree-user-temp')).toBeInTheDocument();
+  });
+
+  it('可以按关键词搜索清理项目并在清空后恢复', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<CleanupPage />);
+
+    expect(screen.getByTestId('rule-row-chrome-cache')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-row-firefox-cache')).toBeInTheDocument();
+
+    await user.type(screen.getByTestId('cleanup-search'), 'Chrome');
+    expect(screen.getByTestId('rule-row-chrome-cache')).toBeInTheDocument();
+    expect(screen.queryByTestId('rule-row-firefox-cache')).not.toBeInTheDocument();
+
+    await user.type(screen.getByTestId('cleanup-search'), '不存在的关键词');
+    expect(screen.getByText('没有匹配的项目')).toBeInTheDocument();
+
+    await user.clear(screen.getByTestId('cleanup-search'));
+    expect(screen.getByTestId('rule-row-firefox-cache')).toBeInTheDocument();
   });
 
   it('顶部筛选可以按风险、大文件、AI 候选和规则项切换', async () => {
@@ -512,7 +531,10 @@ describe('清理记录与设置', () => {
     renderWithAntd(<AboutPage />);
     expect(screen.getAllByText('C: 删删乐').length).toBeGreaterThan(0);
     expect(screen.getByText(/C-Drive PurgePop/)).toBeInTheDocument();
-    expect(screen.getByText(/%LOCALAPPDATA%\\PurgePop/)).toBeInTheDocument();
+    expect(screen.getAllByText(/%LOCALAPPDATA%\\PurgePop/).length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/%LOCALAPPDATA%\\PurgePop\\exclusions\.json/),
+    ).toBeInTheDocument();
     expect(screen.getByText('隐私与数据')).toBeInTheDocument();
     expect(screen.getByText('许可证与使用边界')).toBeInTheDocument();
     expect(screen.getByTestId('open-repository')).toBeInTheDocument();

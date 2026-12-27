@@ -1,7 +1,7 @@
 use crate::cleaner::types::{CleanMethod, CleanupRule, RuleSet};
 use glob::{glob_with, MatchOptions};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 static RULE_SET: OnceLock<RuleSet> = OnceLock::new();
@@ -63,6 +63,23 @@ fn glob_options() -> MatchOptions {
   }
 }
 
+/// 路径从盘符到末级是否经过任何重解析点（符号链接 / 目录联接）。
+/// glob 展开出的中间级如果被替换成 junction，终止清理会把链接目标当成真实目录，
+/// 因此在规则路径展开阶段逐级检查并跳过这类命中。
+pub fn has_reparse_component(path: &Path) -> bool {
+  let mut current = PathBuf::new();
+  for component in path.components() {
+    current.push(component.as_os_str());
+    if matches!(component, Component::Prefix(_) | Component::RootDir) {
+      continue;
+    }
+    if crate::cleaner::platform::is_reparse_point(&current) {
+      return true;
+    }
+  }
+  false
+}
+
 /// 展开一条规则中的全部路径模式（环境变量 + 通配符），只返回实际存在的路径。
 pub fn expand_patterns(patterns: &[String]) -> Vec<PathBuf> {
   let mut seen = HashSet::new();
@@ -75,7 +92,7 @@ pub fn expand_patterns(patterns: &[String]) -> Vec<PathBuf> {
     };
 
     for entry in paths.flatten() {
-      if !entry.exists() {
+      if !entry.exists() || has_reparse_component(&entry) {
         continue;
       }
 

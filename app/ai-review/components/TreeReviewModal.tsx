@@ -89,7 +89,10 @@ export function TreeReviewModal({
   const enabled = useLlm((state) => state.enabled);
   const active = isLlmActive(config, enabled);
   const ignoreCandidateObject = useCleanup((state) => state.ignoreCandidateObject);
-  const removeCandidateIds = useCleanup((state) => state.removeCandidateIds);
+  const applyCandidateCleanResult = useCleanup(
+    (state) => state.applyCandidateCleanResult,
+  );
+  const lastFailures = useCleanup((state) => state.lastFailures);
   const verdicts = useCleanup((state) => state.verdicts);
   const analyzeTreeCandidates = useCleanup(
     (state) => state.analyzeTreeCandidates,
@@ -545,17 +548,23 @@ export function TreeReviewModal({
             total: childIds.length,
             batch: batch.length,
           });
-          const verdicts = await analyzeTreeCandidates(config, batch);
-          if (!verdicts || stopRequestedRef.current) {
+          const result = await analyzeTreeCandidates(config, batch);
+          if (!result || stopRequestedRef.current) {
             break;
           }
-          completed += verdicts.length;
+          completed += result.verdicts.length;
+          if (result.warnings.length > 0) {
+            message.warning(result.warnings.join(' '));
+          }
         }
       } else {
         setAnalyzeProgress({ processed: 0, total: 1, batch: 1 });
-        const verdicts = await analyzeTreeCandidates(config, [id]);
-        if (verdicts) {
-          completed += verdicts.length;
+        const result = await analyzeTreeCandidates(config, [id]);
+        if (result) {
+          completed += result.verdicts.length;
+          if (result.warnings.length > 0) {
+            message.warning(result.warnings.join(' '));
+          }
         }
       }
 
@@ -606,16 +615,13 @@ export function TreeReviewModal({
         root.source === '清理规则'
           ? await apiCleanRuleTreeCandidates(ids, mode === 'permanent')
           : await apiCleanCandidates(ids, mode === 'permanent');
-      const cleaned = result.items
-        .filter((item) => item.failedCount === 0)
-        .map((item) => item.id);
-      if (cleaned.length > 0) {
-        const removed = removeLocalSubtrees(cleaned);
-        removeCandidateIds(Array.from(removed));
+      const { removed } = applyCandidateCleanResult(ids, result);
+      if (removed.length > 0) {
+        const removedNodes = removeLocalSubtrees(removed);
         if (root.id.startsWith('rule-tree:')) {
           applyRuleTreeCleanResult(root.id.slice('rule-tree:'.length), result);
         }
-        if (removed.has(root.id)) {
+        if (removedNodes.has(root.id)) {
           setRootCleaned(true);
         }
       }
@@ -658,6 +664,7 @@ export function TreeReviewModal({
               type="button"
               className="tree-expand-button"
               aria-label={node.expanded ? '收起子项' : '展开子项'}
+              aria-expanded={isFolder ? node.expanded : undefined}
               disabled={!isFolder || node.loading}
               onClick={() => handleToggle(id)}
             >
@@ -697,13 +704,25 @@ export function TreeReviewModal({
                   <small>置信度 {Math.round(verdict.confidence * 100)}%</small>
                 </span>
               ) : null}
+              {lastFailures[id] ? (
+                <span
+                  className="tree-verdict tree-verdict-failed"
+                  title="上次清理时有项目被跳过，可再次勾选重试"
+                >
+                  上次跳过 {formatCount(lastFailures[id].failedCount)} 项
+                </span>
+              ) : null}
             </div>
             <div className="tree-node-meta">
               <span>{formatBytes(node.candidate.sizeBytes)}</span>
               <span className="meta-dot" />
               <span>{formatCount(node.candidate.fileCount)} 个文件</span>
               <span className="meta-dot" />
-              <span>最近变化 {formatAge(node.candidate.ageDays)}前</span>
+              <span>
+                {node.candidate.ageDays > 0
+                  ? `最近变化 ${formatAge(node.candidate.ageDays)}前`
+                  : '最近刚刚变化'}
+              </span>
               {node.childrenTruncated ? (
                 <>
                   <span className="meta-dot" />

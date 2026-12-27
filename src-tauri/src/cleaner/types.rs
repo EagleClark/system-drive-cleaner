@@ -121,6 +121,8 @@ pub struct CleanedItemResult {
   pub file_count: u64,
   pub failed_count: u64,
   pub mode: String,
+  /// 清理后目标路径是否仍然存在（部分失败或被占用时为 true）。
+  pub remaining: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,7 +183,7 @@ pub struct AiVerdict {
   pub risk: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmConfig {
   #[serde(default = "default_llm_protocol")]
@@ -191,6 +193,27 @@ pub struct LlmConfig {
   pub api_key: String,
   #[serde(default)]
   pub proxy: Option<String>,
+}
+
+impl std::fmt::Debug for LlmConfig {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    formatter
+      .debug_struct("LlmConfig")
+      .field("protocol", &self.protocol)
+      .field("endpoint", &self.endpoint)
+      .field("model", &self.model)
+      .field("api_key", &"<redacted>")
+      .field("proxy", &self.proxy)
+      .finish()
+  }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmAnalyzeResult {
+  pub verdicts: Vec<AiVerdict>,
+  pub warnings: Vec<String>,
+  pub skipped: usize,
 }
 
 fn default_llm_protocol() -> String {

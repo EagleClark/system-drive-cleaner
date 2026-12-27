@@ -46,11 +46,25 @@ function isValidReport(value: unknown): value is ScanReport {
   }
 
   const report = value as Partial<ScanReport>;
-  return Array.isArray(report.items) && typeof report.scannedAt === 'number';
+  return (
+    Array.isArray(report.items) &&
+    typeof report.scannedAt === 'number' &&
+    (report.largeFiles === undefined || Array.isArray(report.largeFiles))
+  );
 }
 
 function isValidCandidateList(value: unknown): value is AiCandidate[] {
-  return Array.isArray(value);
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Partial<AiCandidate>).id === 'string' &&
+        typeof (entry as Partial<AiCandidate>).name === 'string' &&
+        typeof (entry as Partial<AiCandidate>).path === 'string',
+    )
+  );
 }
 
 export function readScanCache(appVersion: string): CachedScan | null {
@@ -74,7 +88,15 @@ export function readScanCache(appVersion: string): CachedScan | null {
       return null;
     }
 
-    return { savedAt: payload.savedAt, report: payload.report };
+    return {
+      savedAt: payload.savedAt,
+      report: {
+        ...payload.report,
+        largeFiles: Array.isArray(payload.report.largeFiles)
+          ? payload.report.largeFiles
+          : [],
+      },
+    };
   } catch {
     return null;
   }

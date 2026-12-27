@@ -204,7 +204,7 @@ pub fn is_critical_or_ancestor(path: &Path) -> bool {
   }
 
   if let Some(local) = env_path("LOCALAPPDATA") {
-    for name in ["DriveTidy", "PurgePop"] {
+    for name in ["DriveTidy", "PurgePop", "com.eagleclark.drivetidy"] {
       push_root(&mut critical, local.join(name));
     }
   }
@@ -297,6 +297,14 @@ pub fn empty_recycle_bin() -> Result<(), String> {
   }
 }
 
+pub fn open_recycle_bin() -> Result<(), String> {
+  Command::new("explorer.exe")
+    .arg("shell:RecycleBinFolder")
+    .spawn()
+    .map_err(|error| format!("无法打开回收站：{error}"))?;
+  Ok(())
+}
+
 pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
   if !path.exists() {
     return Err(format!("路径不存在：{}", path.display()));
@@ -305,6 +313,11 @@ pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
   let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
   let target = canonical.to_string_lossy();
   let target = target.strip_prefix(r"\\?\").unwrap_or(&target);
+
+  // 只允许在 C 盘上打开位置，避免 UNC / 设备路径触发网络访问或打开其他卷。
+  if !target.to_lowercase().starts_with("c:\\") {
+    return Err(format!("只允许打开 C 盘上的路径：{}", path.display()));
+  }
 
   let mut command = Command::new("explorer.exe");
 

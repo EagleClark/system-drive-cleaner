@@ -3,6 +3,7 @@
 import {
   ApartmentOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   HistoryOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
@@ -13,7 +14,13 @@ import { AppLink } from '../components/AppLink';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingPanel } from '../components/LoadingPanel';
 import { PageIntro } from '../components/PageIntro';
-import { formatBytes, formatCount, formatDateTime } from '../lib/format';
+import { apiExportTextFile } from '../lib/api/cleaner';
+import {
+  formatBytes,
+  formatCount,
+  formatDateTime,
+  getErrorMessage,
+} from '../lib/format';
 import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from '../lib/labels';
 import { useCleanup } from '../lib/store/cleanup';
 
@@ -50,26 +57,79 @@ export default function HistoryPage() {
       okButtonProps: { danger: true },
       centered: true,
       onOk: async () => {
-        await clearHistory();
-        message.success('清理记录已清空。');
+        try {
+          await clearHistory();
+          message.success('清理记录已清空。');
+        } catch (error) {
+          message.error(getErrorMessage(error));
+          throw error;
+        }
       },
     });
+  };
+
+  const handleExport = async () => {
+    const header = ['时间', '来源', '方式', '释放/处理字节', '项目数', '跳过数', '项目'];
+    const escape = (value: string | number) =>
+      `"${String(value).replace(/"/g, '""')}"`;
+    const rows = history.map((entry) =>
+      [
+        formatDateTime(entry.timestamp),
+        HISTORY_SOURCE_LABELS[entry.source] ?? entry.source,
+        HISTORY_MODE_LABELS[entry.mode] ?? entry.mode,
+        entry.bytes,
+        entry.itemCount,
+        entry.failedCount,
+        entry.titles.join('；'),
+      ]
+        .map(escape)
+        .join(','),
+    );
+    const csv = `\ufeff${[header.map(escape).join(','), ...rows].join('\r\n')}\r\n`;
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+      now.getDate(),
+    ).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(
+      now.getMinutes(),
+    ).padStart(2, '0')}`;
+    try {
+      const path = await apiExportTextFile(
+        `PurgePop-清理记录-${stamp}.csv`,
+        csv,
+      );
+      message.success(`已导出到：${path}`);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    }
   };
 
   return (
     <div className="app-page history-page">
       <PageIntro
         title={PAGE_TITLE}
+        description="清理记录只保存在本机，最多保留 100 条；清空记录不会影响磁盘文件。"
         actions={
-          <Button
-            danger
-            icon={<DeleteOutlined />}
-            disabled={history.length === 0}
-            onClick={handleClear}
-            data-testid="clear-history"
-          >
-            清空记录
-          </Button>
+          <>
+            <Button
+              icon={<DownloadOutlined />}
+              disabled={history.length === 0}
+              onClick={() => {
+                void handleExport();
+              }}
+              data-testid="export-history"
+            >
+              导出 CSV
+            </Button>
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              disabled={history.length === 0}
+              onClick={handleClear}
+              data-testid="clear-history"
+            >
+              清空记录
+            </Button>
+          </>
         }
       />
 
@@ -98,7 +158,7 @@ export default function HistoryPage() {
           </span>
           <div>
             <span>自动跳过</span>
-            <strong>{formatCount(totalFailed)} 项</strong>
+            <strong>{formatCount(totalFailed)} 个</strong>
           </div>
         </div>
         <div className="history-stat panel">

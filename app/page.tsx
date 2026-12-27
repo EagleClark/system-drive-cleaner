@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   ApartmentOutlined,
   ArrowRightOutlined,
@@ -26,9 +25,9 @@ import { HISTORY_MODE_LABELS, HISTORY_SOURCE_LABELS } from './lib/labels';
 import { useCleanup } from './lib/store/cleanup';
 import { isLlmActive, useLlm } from './lib/store/llm';
 import { requestScanFlow } from './lib/scanFlow';
+import { navigateTo } from './lib/navigation';
 
 export default function DashboardPage() {
-  const router = useRouter();
   const ready = useCleanup((state) => state.ready);
   const report = useCleanup((state) => state.report);
   const drive = useCleanup((state) => state.drive);
@@ -43,15 +42,17 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (ready && scanning) {
-      router.replace('/cleanup');
+      // 与全站导航保持一致：静态导出 + WebView2 下整页跳转更可靠。
+      navigateTo('/cleanup');
     }
-  }, [ready, scanning, router]);
+  }, [ready, scanning]);
 
   if (!ready) {
     return (
       <div className="app-page">
         <PageIntro
           title="空间概览"
+          description="正在读取 C 盘与上次扫描结果…"
         />
         <LoadingPanel />
       </div>
@@ -63,6 +64,7 @@ export default function DashboardPage() {
       <div className="app-page">
         <PageIntro
           title="空间概览"
+          description="还没有扫描结果。开始扫描后，这里会显示 C 盘占用与可清理空间。"
         />
         {scanning ? (
           <>

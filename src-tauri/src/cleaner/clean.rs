@@ -2,6 +2,7 @@ use crate::cleaner::platform::{
   empty_recycle_bin, env_path, is_critical_or_ancestor, is_reparse_point, is_user_admin, is_within,
   metadata_is_reparse_point, normalize_for_compare, now_millis, recycle_bin_info,
 };
+use crate::cleaner::exclusions;
 use crate::cleaner::rules::{expand_rule_paths, find_rule};
 use crate::cleaner::scan::measure_paths;
 use crate::cleaner::types::{CleanMethod, CleanResult, CleanedItemResult, CleanupRule};
@@ -221,7 +222,7 @@ pub fn delete_tree(root: &Path, include_root: bool, failures: &mut FailureSink) 
     failures.merge(local_failures);
   }
 
-  directory_entries.sort_by(|left, right| right.depth.cmp(&left.depth));
+  directory_entries.sort_by_key(|entry| std::cmp::Reverse(entry.depth));
   let mut index = 0;
 
   while index < directory_entries.len() {
@@ -571,6 +572,10 @@ pub fn clean_rule_tree_path(
   path: &Path,
   permanent: bool,
 ) -> Result<(u64, u64, Vec<String>, u64), String> {
+  if exclusions::is_excluded(&rule.id) {
+    return Err(format!("“{}”已在设置中排除，不会清理。", rule.title));
+  }
+
   if !rule.cleanable || matches!(rule.method, CleanMethod::Manual | CleanMethod::RecycleBin) {
     return Err(format!("“{}”只能通过规则项清理。", rule.title));
   }
@@ -590,6 +595,7 @@ pub fn clean_rule_tree_path(
       normalized == root_normalized || is_within(path, root)
     })
     .ok_or_else(|| format!("{} 不在可清理规则路径内。", display_path(path)))?;
+  let is_rule_root = normalized == normalize_for_compare(&root);
 
   ensure_safe_root(rule, &root)?;
   if is_reparse_point(path) {
@@ -600,7 +606,15 @@ pub fn clean_rule_tree_path(
   }
 
   let mut failures = FailureSink::new();
-  let (bytes, files) = if permanent {
+  let (bytes, files) = if rule.method == CleanMethod::Contents && is_rule_root {
+    // Contents 规则的根目录本身必须保留（部分程序依赖目录存在，且需要保留原 ACL），
+    // 在规则树里选中根节点时与主列表行为保持一致：清空内容而不是删除根。
+    if permanent {
+      clean_rule_contents_permanent(path, &mut failures)
+    } else {
+      clean_rule_contents_recycle(path, &mut failures)
+    }
+  } else if permanent {
     delete_tree(path, true, &mut failures)
   } else {
     recycle_entry(path, &mut failures)
@@ -631,7 +645,6 @@ pub fn clean_rule(rule: &CleanupRule, permanent: bool) -> Result<CleanedItemResu
   if rule.method == CleanMethod::RecycleBin {
     let root = Path::new(r"C:\$Recycle.Bin");
     let measured = recycle_bin_info()
-      .map(|(bytes, file_count)| (bytes, file_count))
       .unwrap_or_else(|| {
         let measured = measure_paths(root, true);
         (measured.bytes, measured.file_count)
@@ -693,6 +706,7 @@ pub fn clean_rule(rule: &CleanupRule, permanent: bool) -> Result<CleanedItemResu
     file_count: files,
     failed_count: failures.count,
     mode: mode.into(),
+    remaining: failures.count > 0,
   })
 }
 
@@ -705,6 +719,9 @@ fn validate_selection(rule_ids: &[String]) -> Result<Vec<&'static CleanupRule>, 
 
   for id in rule_ids {
     let rule = find_rule(id).ok_or_else(|| format!("未知的清理项目：{id}"))?;
+    if exclusions::is_excluded(&rule.id) {
+      return Err(format!("“{}”已在设置中排除，不会清理。", rule.title));
+    }
 
     if !rule.cleanable || rule.method == CleanMethod::Manual {
       return Err(format!("“{}”只提供建议，不能直接清理。", rule.title));
@@ -816,7 +833,7 @@ mod tests {
   }
 
   #[test]
-  fn rule_tree_cleaning_at_root_removes_selected_folder() {
+  fn rule_tree_cleaning_at_root_keeps_root_for_contents_rule() {
     let root = test_root("tree-contents");
     fs::create_dir_all(root.join("nested")).unwrap();
     fs::write(root.join("a.bin"), b"abc").unwrap();
@@ -825,11 +842,13 @@ mod tests {
     let (bytes, files, messages, failures) =
       clean_rule_tree_path(&rule, &root, true).unwrap();
 
-    assert!(!root.exists(), "规则类别树选中的节点应直接清理");
+    assert!(root.exists(), "Contents 规则的根目录应保留，只清空内容");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
     assert_eq!(bytes, 3);
     assert_eq!(files, 1);
     assert_eq!(failures, 0);
     assert!(messages.is_empty());
+    fs::remove_dir_all(root).unwrap();
   }
 
   #[test]

@@ -1,4 +1,5 @@
 use crate::cleaner::candidates::{scan_candidates_sync, scan_large_files_sync, CandidateStore};
+use crate::cleaner::exclusions;
 use crate::cleaner::platform::{is_user_admin, now_millis};
 use crate::cleaner::rules::all_rules;
 use crate::cleaner::scan::scan_rule;
@@ -62,6 +63,14 @@ impl ScanManager {
       .clone()
   }
 
+  /// 轻量进度快照：不包含完整报告与候选列表，供前端轮询扫描进度使用。
+  pub fn snapshot_progress(&self) -> ScanStateSnapshot {
+    let mut snapshot = self.snapshot();
+    snapshot.report = None;
+    snapshot.candidates = None;
+    snapshot
+  }
+
   pub fn cancel(&self) {
     self.cancel.store(true, Ordering::SeqCst);
   }
@@ -113,7 +122,11 @@ impl ScanManager {
   }
 
   fn run(&self, scan_id: u64, mode: ScanMode, app: AppHandle) {
-    let rules = all_rules();
+    let all = all_rules();
+    let rules: Vec<&_> = all
+      .iter()
+      .filter(|rule| !exclusions::is_excluded(&rule.id))
+      .collect();
     let include_rules = mode != ScanMode::Candidates;
     let include_large_files = mode != ScanMode::Candidates;
     let include_candidates = mode != ScanMode::Rules;
@@ -150,7 +163,7 @@ impl ScanManager {
 
           manager.mark_item_status(scan_id, index, "running");
           let started = Instant::now();
-          let (item, warnings) = scan_rule(&rules[index], &cancel);
+          let (item, warnings) = scan_rule(rules[index], &cancel);
           let status = if cancel.load(Ordering::Relaxed) {
             "cancelled"
           } else {
@@ -601,16 +614,21 @@ fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
   let mut items = Vec::new();
 
   if mode != ScanMode::Candidates {
-    items.extend(all_rules().iter().map(|rule| ScanChecklistItem {
-      key: rule.id.clone(),
-      title: rule.title.clone(),
-      group: "rules".into(),
-      risk: Some(rule.risk),
-      status: "pending".into(),
-      bytes: 0,
-      file_count: 0,
-      duration_ms: 0,
-    }));
+    items.extend(
+      all_rules()
+        .iter()
+        .filter(|rule| !exclusions::is_excluded(&rule.id))
+        .map(|rule| ScanChecklistItem {
+          key: rule.id.clone(),
+          title: rule.title.clone(),
+          group: "rules".into(),
+          risk: Some(rule.risk),
+          status: "pending".into(),
+          bytes: 0,
+          file_count: 0,
+          duration_ms: 0,
+        }),
+    );
   }
 
   if mode != ScanMode::Candidates {
@@ -686,7 +704,11 @@ mod tests {
     assert!(items.iter().any(|item| item.key == "large-files"));
     assert_eq!(initial_items(ScanMode::Candidates).len(), 1);
     let rules_only = initial_items(ScanMode::Rules);
-    assert_eq!(rules_only.len(), all_rules().len() + 1);
+    let active_rules = all_rules()
+      .iter()
+      .filter(|rule| !exclusions::is_excluded(&rule.id))
+      .count();
+    assert_eq!(rules_only.len(), active_rules + 1);
     assert!(rules_only.iter().any(|item| item.key == "large-files"));
     assert!(rules_only.iter().all(|item| item.key != "ai-candidates"));
   }
@@ -762,6 +784,7 @@ mod tests {
         file_count: 1,
         failed_count: 0,
         mode: "permanent".into(),
+        remaining: false,
       }],
       history_id: 0,
     });

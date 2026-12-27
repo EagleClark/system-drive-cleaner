@@ -10,10 +10,11 @@ import {
   LockOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  SearchOutlined,
   SettingOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { App, Button } from 'antd';
+import { App, Button, Input, Select } from 'antd';
 import { CandidateRow } from '../ai-review/components/CandidateRow';
 import { IgnoredCandidatesModal } from '../ai-review/components/IgnoredCandidatesModal';
 import { TreeReviewModal } from '../ai-review/components/TreeReviewModal';
@@ -27,9 +28,10 @@ import { PageIntro } from '../components/PageIntro';
 import { RelaunchButton } from '../components/RelaunchButton';
 import { CleanupRow } from './components/CleanupRow';
 import { ScanProgressPanel } from './components/ScanProgressPanel';
-import { formatBytes, formatCount } from '../lib/format';
+import { formatBytes, formatCount, getErrorMessage } from '../lib/format';
 import { isLlmActive, isLlmConfigured, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
+import { useSettings } from '../lib/store/settings';
 import { consumeScanAutostart } from '../lib/scanFlow';
 import { RISK_META } from '../lib/rules';
 import type {
@@ -48,6 +50,14 @@ type CleanupFilter =
   | 'large-files'
   | 'ai-candidates'
   | 'rules';
+
+type CleanupSort = 'size' | 'name' | 'newest';
+
+const SORT_OPTIONS: Array<{ value: CleanupSort; label: string }> = [
+  { value: 'size', label: '按体积' },
+  { value: 'name', label: '按名称' },
+  { value: 'newest', label: '按最近修改' },
+];
 
 interface CleanupGroup {
   risk: RiskLevel;
@@ -94,15 +104,19 @@ export default function CleanupPage() {
   const analyzeCandidates = useCleanup((state) => state.analyzeCandidates);
   const analyzeAllUnified = useCleanup((state) => state.analyzeAllUnified);
   const cancelAnalyze = useCleanup((state) => state.cancelAnalyze);
+  const lastFailures = useCleanup((state) => state.lastFailures);
+  const excludedRuleIds = useCleanup((state) => state.excludedRuleIds);
 
   const llmConfig = useLlm((state) => state.config);
   const llmEnabled = useLlm((state) => state.enabled);
   const configured = isLlmConfigured(llmConfig);
   const llmReady = isLlmReady(llmConfig);
   const aiActive = isLlmActive(llmConfig, llmEnabled);
+  const defaultCleanMode = useSettings((state) => state.cleanMode);
 
-  const [mode, setMode] = useState<CleanTransport>('permanent');
+  const [mode, setMode] = useState<CleanTransport>(defaultCleanMode);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [result, setResult] = useState<CleanResult | null>(null);
   const [processing, setProcessing] = useState(false);
@@ -111,6 +125,13 @@ export default function CleanupPage() {
   const [treeReviewOnly, setTreeReviewOnly] = useState(false);
   const [analyzingTarget, setAnalyzingTarget] = useState<string | null>(null);
   const [filter, setFilter] = useState<CleanupFilter>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<CleanupSort>('size');
+
+  const handleModeChange = (next: CleanTransport) => {
+    setMode(next);
+    useSettings.getState().setCleanMode(next);
+  };
 
   const autostartHandledRef = useRef(false);
   useEffect(() => {
@@ -152,13 +173,26 @@ export default function CleanupPage() {
       candidate.source === '大文件'
         ? candidate.risk ?? 'caution'
         : 'caution';
+    const keyword = query.trim().toLowerCase();
+    const matchesRule = (item: CleanupItem) =>
+      keyword.length === 0 ||
+      [item.title, item.description, item.advice, ...item.tags, ...item.paths]
+        .join('\n')
+        .toLowerCase()
+        .includes(keyword);
+    const matchesCandidate = (candidate: AiCandidate) =>
+      keyword.length === 0 ||
+      [candidate.name, candidate.path, candidate.source]
+        .join('\n')
+        .toLowerCase()
+        .includes(keyword);
 
     return GROUP_RISKS.map((risk) => {
       const rules =
         filter === 'all' ||
         filter === 'rules' ||
         filter === risk
-          ? ruleItems.filter((item) => item.risk === risk)
+          ? ruleItems.filter((item) => item.risk === risk && matchesRule(item))
           : [];
       const groupCandidates =
         filter === 'rules'
@@ -166,12 +200,12 @@ export default function CleanupPage() {
           : mainCandidates.filter((candidate) => candidateRisk(candidate) === risk);
       const filteredCandidates = groupCandidates.filter((candidate) => {
         if (filter === 'large-files') {
-          return candidate.source === '大文件';
+          return candidate.source === '大文件' && matchesCandidate(candidate);
         }
         if (filter === 'ai-candidates') {
-          return candidate.source !== '大文件';
+          return candidate.source !== '大文件' && matchesCandidate(candidate);
         }
-        return true;
+        return matchesCandidate(candidate);
       });
       const visibleRules =
         filter === 'large-files' || filter === 'ai-candidates'
@@ -188,7 +222,26 @@ export default function CleanupPage() {
           candidate,
           bytes: candidate.sizeBytes,
         })),
-      ].sort((left, right) => right.bytes - left.bytes);
+      ].sort((left, right) => {
+        if (sort === 'name') {
+          const leftName = left.kind === 'rule' ? left.item.title : left.candidate.name;
+          const rightName =
+            right.kind === 'rule' ? right.item.title : right.candidate.name;
+          return leftName.localeCompare(rightName, 'zh-CN');
+        }
+        if (sort === 'newest') {
+          const leftTime =
+            left.kind === 'rule'
+              ? left.item.newestModifiedAt
+              : left.candidate.modifiedAt;
+          const rightTime =
+            right.kind === 'rule'
+              ? right.item.newestModifiedAt
+              : right.candidate.modifiedAt;
+          return rightTime - leftTime;
+        }
+        return right.bytes - left.bytes;
+      });
       return {
         risk,
         rules: visibleRules,
@@ -196,7 +249,7 @@ export default function CleanupPage() {
         entries,
       };
     }).filter((group) => group.entries.length > 0);
-  }, [filter, mainCandidates, ruleItems]);
+  }, [filter, mainCandidates, query, ruleItems, sort]);
 
   const aiDeleteCandidateIds = useMemo(
     () =>
@@ -297,7 +350,9 @@ export default function CleanupPage() {
       risk: candidate.source === '大文件' ? (candidate.risk ?? 'caution') : 'caution',
     })),
   ];
+  // 永久删除不可恢复，始终要求勾选确认；移入回收站时仅非安全项需要确认。
   const requireAck =
+    mode === 'permanent' ||
     selectedRuleItems.some(
       (item) => item.risk !== 'safe' || item.method === 'recycle_bin',
     ) ||
@@ -308,13 +363,15 @@ export default function CleanupPage() {
 
   const handleConfirm = async () => {
     setProcessing(true);
+    setConfirmError(null);
     try {
       const cleaned = await cleanSelection(mode);
       setConfirmOpen(false);
       setResult(cleaned);
       setResultOpen(true);
-    } catch {
-      // 错误会显示在页面顶部的全局提示中，保留确认弹窗以便调整。
+    } catch (error) {
+      // 弹窗遮罩会挡住页面顶部的全局错误条，因此在弹窗内直接显示原因。
+      setConfirmError(getErrorMessage(error));
     } finally {
       setProcessing(false);
     }
@@ -423,6 +480,9 @@ export default function CleanupPage() {
     const analyzed = await analyzeCandidates(llmConfig, [candidateId]);
     setAnalyzingTarget(null);
     if (analyzed) {
+      if (analyzed.warnings.length > 0) {
+        message.warning(analyzed.warnings.join(' '));
+      }
       message.success('模型已完成该项目的研判');
     } else {
       showAnalyzeError();
@@ -438,13 +498,16 @@ export default function CleanupPage() {
     const analyzed = await analyzeAllUnified(llmConfig);
     setAnalyzingTarget(null);
     if (analyzed) {
+      if (analyzed.warnings.length > 0) {
+        message.warning(analyzed.warnings.join(' '));
+      }
       const folderCount = mainCandidates.filter(
         (candidate) => candidate.kind === 'folder',
       ).length;
       message.success(
         folderCount > 0
-          ? `模型已完成 ${analyzed.length} 项单文件研判；文件夹请在目录树中逐层研判`
-          : `模型已完成 ${analyzed.length} 项研判`,
+          ? `模型已完成 ${analyzed.verdicts.length} 项单文件研判；文件夹请在目录树中逐层研判`
+          : `模型已完成 ${analyzed.verdicts.length} 项研判`,
       );
     } else {
       showAnalyzeError();
@@ -554,6 +617,7 @@ export default function CleanupPage() {
     <div className="app-page cleanup-page">
       <PageIntro
         title={PAGE_TITLE}
+        description="按风险分级勾选要清理的内容。安全项可以放心清理，谨慎项需要再次确认，高风险项目只提供操作建议。"
         actions={!scanInProgress ? aiBar : undefined}
       />
 
@@ -610,6 +674,36 @@ export default function CleanupPage() {
             </div>
           ) : null}
 
+          <div className="cleanup-toolbar">
+            <Input
+              className="cleanup-search"
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="搜索名称、路径或说明"
+              aria-label="搜索清理项目"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              data-testid="cleanup-search"
+            />
+            <Select<CleanupSort>
+              className="cleanup-sort"
+              value={sort}
+              options={SORT_OPTIONS}
+              onChange={setSort}
+              popupMatchSelectWidth={false}
+              aria-label="排序方式"
+              data-testid="cleanup-sort"
+            />
+            {excludedRuleIds.length > 0 ? (
+              <span className="cleanup-excluded-note">
+                已排除 {formatCount(excludedRuleIds.length)} 条规则 ·{' '}
+                <AppLink href="/settings" className="text-link">
+                  管理
+                </AppLink>
+              </span>
+            ) : null}
+          </div>
+
           <div
             className="cleanup-filters"
             role="group"
@@ -649,6 +743,29 @@ export default function CleanupPage() {
               </div>
               {isDesktop ? <RelaunchButton size="small" /> : null}
             </div>
+          ) : null}
+
+          {groups.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<SearchOutlined />}
+              title={query.trim() ? '没有匹配的项目' : '这个分类下没有项目'}
+              description={
+                query.trim()
+                  ? '换一个关键词，或清空搜索后再看看。'
+                  : undefined
+              }
+              action={
+                <Button
+                  onClick={() => {
+                    setQuery('');
+                    setFilter('all');
+                  }}
+                >
+                  清空搜索与筛选
+                </Button>
+              }
+            />
           ) : null}
 
           <div className="risk-groups">
@@ -758,6 +875,7 @@ export default function CleanupPage() {
                             analyzingTarget === `candidate:${candidate.id}`
                           }
                           aiDisabled={!aiActive || aiBusy}
+                          failure={lastFailures[candidate.id]}
                         />
                       );
                     })}
@@ -779,7 +897,7 @@ export default function CleanupPage() {
               <div className="selection-dock-mode">
                 <ModeControl
                   value={mode}
-                  onChange={setMode}
+                  onChange={handleModeChange}
                   size="small"
                   disabled={busy}
                 />
@@ -804,7 +922,10 @@ export default function CleanupPage() {
                   )
                 }
                 disabled={selectedCount === 0 || busy}
-                onClick={() => setConfirmOpen(true)}
+                onClick={() => {
+                  setConfirmError(null);
+                  setConfirmOpen(true);
+                }}
                 data-testid="open-confirm"
               >
                 清理所选
@@ -819,10 +940,14 @@ export default function CleanupPage() {
         title="确认清理这些项目？"
         items={confirmItems}
         mode={mode}
-        onModeChange={setMode}
+        onModeChange={handleModeChange}
         requireAck={requireAck}
         processing={processing}
-        onCancel={() => setConfirmOpen(false)}
+        error={confirmError}
+        onCancel={() => {
+          setConfirmOpen(false);
+          setConfirmError(null);
+        }}
         onConfirm={() => {
           void handleConfirm();
         }}
@@ -844,7 +969,9 @@ export default function CleanupPage() {
           );
           unignoreCandidate(candidateId);
           message.success(
-            ignored?.source === '目录树'
+            ignored?.source === '目录树' ||
+              ignored?.source === '规则树' ||
+              ignored?.source === '清理规则'
               ? '已恢复；重新打开目录树后可见。'
               : '已恢复到候选项列表。',
           );

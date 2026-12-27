@@ -81,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'C: 删删乐',
-  version: '0.12.0',
+  version: '0.13.0',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
@@ -762,6 +762,7 @@ function cleanDemoRulesResult(
       fileCount: current.fileCount,
       failedCount: 0,
       mode: rule.method === 'recycle_bin' ? 'empty_recycle_bin' : permanent ? 'permanent' : 'recycle',
+      remaining: false,
     });
   }
 
@@ -791,6 +792,19 @@ function cleanDemoCandidatesResult(
       continue;
     }
 
+    if (candidate.id === 'demo-cand-4') {
+      items.push({
+        id: candidate.id,
+        title: candidate.name,
+        bytes: 0,
+        fileCount: 0,
+        failedCount: 1,
+        mode: permanent ? 'permanent' : 'recycle',
+        remaining: true,
+      });
+      continue;
+    }
+
     state.removedCandidates.add(candidate.id);
     items.push({
       id: candidate.id,
@@ -799,14 +813,23 @@ function cleanDemoCandidatesResult(
       fileCount: candidate.fileCount,
       failedCount: 0,
       mode: permanent ? 'permanent' : 'recycle',
+      remaining: false,
     });
   }
 
   return {
     bytes: items.reduce((sum, item) => sum + item.bytes, 0),
     fileCount: items.reduce((sum, item) => sum + item.fileCount, 0),
-    failedCount: 0,
-    messages: items.length === 0 ? ['当前没有可清理的项目。'] : [],
+    failedCount: items.reduce((sum, item) => sum + item.failedCount, 0),
+    messages:
+      items.length === 0
+        ? ['当前没有可清理的项目。']
+        : items
+            .filter((item) => item.failedCount > 0)
+            .map(
+              (item) =>
+                `无法删除 ${item.title}（可能被其他程序占用），已跳过。`,
+            ),
     items,
   };
 }
