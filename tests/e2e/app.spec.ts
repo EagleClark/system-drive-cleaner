@@ -28,7 +28,11 @@ test.describe('导航、主题与布局', () => {
     await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('10.5 GB');
     await expect(page.getByTestId('demo-banner')).toBeVisible();
 
-    await page.getByTestId('theme-toggle').click();
+    await expect(page.getByTestId('theme-option-system')).toBeVisible();
+    await expect(page.getByTestId('theme-option-light')).toBeVisible();
+    await expect(page.getByTestId('theme-option-dark')).toBeVisible();
+
+    await page.getByTestId('theme-option-light').click();
     await expect
       .poll(() =>
         page.evaluate(() => document.documentElement.classList.contains('app-theme-light')),
@@ -41,6 +45,32 @@ test.describe('导航、主题与布局', () => {
       .locator('.app-sidebar-brand-title')
       .evaluate((element) => window.getComputedStyle(element).color);
     expect(sidebarTitleColor).toBe('rgb(20, 36, 29)');
+
+    await page.getByTestId('theme-option-dark').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.classList.contains('app-theme-dark')),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
+      )
+      .toBe('dark');
+
+    await page.getByTestId('theme-option-system').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
+      )
+      .toBe('system');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.classList.contains('app-theme-dark')),
+      )
+      .toBe(true);
+    await page.getByTestId('theme-option-light').click();
 
     await page.reload();
     await waitForScan(page);

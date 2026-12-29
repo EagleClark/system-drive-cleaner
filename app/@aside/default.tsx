@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   DashboardOutlined,
+  DesktopOutlined,
   DeleteOutlined,
   HistoryOutlined,
   InfoCircleOutlined,
@@ -14,7 +15,7 @@ import {
 } from '@ant-design/icons';
 import { NAV_ITEMS } from '../lib/constant';
 import { useCleanup } from '../lib/store/cleanup';
-import { useTheme } from '../lib/store/theme';
+import { useTheme, type ThemePreference } from '../lib/store/theme';
 import { AppLink } from '../components/AppLink';
 
 const NAV_ICONS: Record<string, React.ReactNode> = {
@@ -25,10 +26,26 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   '/about': <InfoCircleOutlined />,
 };
 
+const THEME_OPTIONS: Array<{
+  value: ThemePreference;
+  label: string;
+  title: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    value: 'system',
+    label: '系统',
+    title: '跟随系统',
+    icon: <DesktopOutlined />,
+  },
+  { value: 'light', label: '浅色', title: '浅色主题', icon: <SunOutlined /> },
+  { value: 'dark', label: '深色', title: '深色主题', icon: <MoonOutlined /> },
+];
+
 export default function Aside() {
   const pathname = usePathname();
-  const { switchTheme, theme } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.1');
+  const { setPreference, preference } = useTheme();
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.2');
 
   return (
     <div className="app-sidebar">
@@ -78,19 +95,33 @@ export default function Aside() {
           <InfoCircleOutlined />
           <span className="app-sidebar-label">关于与隐私</span>
         </AppLink>
-        <button
-          type="button"
-          className="app-sidebar-footer-item"
-          title={theme === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
-          data-testid="theme-toggle"
-          aria-label={theme === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
-          onClick={switchTheme}
+        <div
+          className="app-sidebar-theme"
+          role="group"
+          aria-label="外观主题"
+          data-testid="theme-switcher"
         >
-          {theme === 'dark' ? <SunOutlined /> : <MoonOutlined />}
-          <span className="app-sidebar-label">
-            {theme === 'dark' ? '浅色主题' : '深色主题'}
-          </span>
-        </button>
+          {THEME_OPTIONS.map((option) => {
+            const active = preference === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                className={`app-sidebar-theme-option${
+                  active ? ' is-active' : ''
+                }`}
+                title={option.title}
+                aria-label={option.title}
+                aria-pressed={active}
+                onClick={() => setPreference(option.value)}
+                data-testid={`theme-option-${option.value}`}
+              >
+                <span className="app-sidebar-theme-icon">{option.icon}</span>
+                <span className="app-sidebar-label">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
         <div className="app-sidebar-version">v{version}</div>
       </div>
     </div>

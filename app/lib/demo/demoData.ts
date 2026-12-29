@@ -81,7 +81,7 @@ export const DEMO_DRIVE: DriveInfo = {
 
 export const DEMO_APP_INFO = {
   name: 'C: 删删乐',
-  version: '0.14.1',
+  version: '0.14.2',
   description: 'Windows C 盘分级清理与 LLM 辅助研判工具',
   repository: 'https://github.com/EagleClark/system-drive-cleaner',
   isAdmin: false,
