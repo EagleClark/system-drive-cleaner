@@ -6,11 +6,11 @@
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.14.0**
+当前版本：**v0.14.1**
 
 ![C: 删删乐 空间概览](docs/screenshots/overview.png)
 
-> 界面截图来自浏览器演示模式（示例数据），展示 v0.13.0 的布局；不同机器上的真实扫描结果会不同。
+> 界面截图来自浏览器演示模式（示例数据），展示 v0.14.1 的布局；不同机器上的真实扫描结果会不同。
 
 ## 为什么是 C: 删删乐
 
@@ -284,7 +284,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.1_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -292,8 +292,8 @@ src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.0_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.14.0
-git push origin v0.14.0
+git tag v0.14.1
+git push origin v0.14.1
 ```
 
 ## 已知限制
@@ -333,6 +333,12 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求当前协议对应的模型列表接口（OpenAI `/models`、Anthropic `/v1/models`、Gemini `/models`、Ollama `/api/tags`），不会上传任何本机文件数据。
+
+## v0.14.1 更新摘要
+
+1. **设置页重新排布**：改用左侧分类导航（AI 研判 / 清理与扫描 / 外观 / 软件更新 / 排除项目）+ 右侧单列分区卡片布局；点击导航可跳转到对应分区，滚动时自动高亮当前分区。
+2. **合并与精简设置项**：扫描策略与清理偏好合并为“清理与扫描”分区，默认清理方式、自动扫描、大文件阈值与系统权限统一为行式设置项；排除规则默认折叠，按需展开。
+3. **视觉与响应式**：统一分区头部、行间距与控件对齐；窄窗口下导航自动变为横向标签，设置行和表单改为纵向排列，1440 / 1180 / 1024 宽度均无横向溢出。
 
 ## v0.14.0 更新摘要
 

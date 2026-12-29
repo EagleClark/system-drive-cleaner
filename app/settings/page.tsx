@@ -1,10 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ApiOutlined,
   CheckCircleOutlined,
-  ClockCircleOutlined,
   CloudDownloadOutlined,
   DownOutlined,
   ExperimentOutlined,
@@ -12,9 +11,7 @@ import {
   KeyOutlined,
   LinkOutlined,
   MoonOutlined,
-  RollbackOutlined,
   RocketOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
   SunOutlined,
   StopOutlined,
@@ -112,6 +109,18 @@ const PROTOCOL_OPTIONS = [
   { value: 'ollama', label: 'Ollama 原生' },
 ];
 
+const SETTINGS_SECTIONS = [
+  { id: 'settings-ai', label: 'AI 研判', icon: <ExperimentOutlined /> },
+  { id: 'settings-scan', label: '清理与扫描', icon: <SyncOutlined /> },
+  { id: 'settings-appearance', label: '外观', icon: <SunOutlined /> },
+  { id: 'settings-update', label: '软件更新', icon: <RocketOutlined /> },
+  {
+    id: 'settings-exclusions',
+    label: '排除项目',
+    icon: <EyeInvisibleOutlined />,
+  },
+];
+
 export default function SettingsPage() {
   const initialized = useLlm((state) => state.initialized);
 
@@ -180,6 +189,43 @@ function SettingsForm() {
   const [thresholdDraft, setThresholdDraft] = useState<number | null>(
     largeFileThresholdMb,
   );
+  const [exclusionsOpen, setExclusionsOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id);
+
+  useEffect(() => {
+    const container = document.querySelector<HTMLElement>('.app-content');
+    if (!container) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const updateActive = () => {
+      timer = null;
+      const line =
+        container.getBoundingClientRect().top +
+        Math.min(container.clientHeight * 0.35, 360);
+      let current = SETTINGS_SECTIONS[0].id;
+      for (const section of SETTINGS_SECTIONS) {
+        const element = document.getElementById(section.id);
+        if (element && element.getBoundingClientRect().top <= line) {
+          current = section.id;
+        }
+      }
+      setActiveSection((previous) => (previous === current ? previous : current));
+    };
+    const handleScroll = () => {
+      if (timer === null) {
+        timer = setTimeout(updateActive, 16);
+      }
+    };
+    timer = setTimeout(updateActive, 0);
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
+  }, []);
 
   const ready = isLlmReady(config);
   const active = isLlmActive(config, enabled);
@@ -221,6 +267,14 @@ function SettingsForm() {
     const next = normalizeLargeFileThresholdMb(thresholdDraft);
     setThresholdDraft(next);
     setLargeFileThresholdMb(next);
+  };
+
+  const jumpToSection = (id: string) => {
+    setActiveSection(id);
+    document.getElementById(id)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   };
 
   const handleOpenRelease = async (url: string) => {
@@ -364,309 +418,359 @@ function SettingsForm() {
     <div className="app-page settings-page">
       <PageIntro
         title={PAGE_TITLE}
-        description="这里管理与清理相关的本机设置：AI 连接、清理偏好、外观、软件更新与系统权限。更改会立即保存到本机。"
+        description="管理 AI 研判、清理与扫描、外观、软件更新与排除规则。除模型连接需要点击保存外，其余更改会立即保存到本机。"
       />
 
       <ScanStrip />
 
-      <div className="settings-grid">
-        <section className="panel settings-panel reveal">
-          <div className="settings-panel-head">
-            <div className="settings-panel-title">
-              <span className="settings-icon">
-                <ExperimentOutlined />
-              </span>
-              <div>
-                <h2>模型设置</h2>
-              </div>
-            </div>
-            <div className="settings-switch">
-              <span>{!ready ? '未配置模型' : active ? '已启用' : '已关闭'}</span>
-              <Switch
-                checked={active}
-                disabled={!ready}
-                onChange={setEnabled}
-                aria-label="启用 AI 研判"
-                data-testid="llm-enabled"
-              />
-            </div>
-          </div>
-
-          <div className="settings-field">
-            <label htmlFor="llm-protocol">
-              <ApiOutlined /> API 协议
-            </label>
-            <Select
-              id="llm-protocol"
-              value={config.protocol}
-              options={PROTOCOL_OPTIONS}
-              onChange={(protocol) => handleProtocolChange(protocol as LlmProtocol)}
-              data-testid="llm-protocol"
-            />
-          </div>
-
-          <div className="settings-field">
-            <label htmlFor="llm-endpoint">
-              <ApiOutlined /> 接口地址
-            </label>
-            <Input
-              id="llm-endpoint"
-              value={config.endpoint}
-              onChange={(event) => update({ endpoint: event.target.value })}
-              placeholder={protocolCopy.placeholder}
-              autoComplete="off"
-              spellCheck={false}
-              data-testid="llm-endpoint"
-            />
-            <span className="field-hint">{protocolCopy.endpointHint}</span>
-          </div>
-
-          <div className="settings-field">
-            <label htmlFor="llm-model">
-              <SettingOutlined /> 模型名称
-            </label>
-            <div className="model-fetch-row">
-              <AutoComplete
-                id="llm-model"
-                value={config.model}
-                onChange={(value) => update({ model: value })}
-                options={modelOptions.map((model) => ({ value: model }))}
-                placeholder="从模型列表选择，或手动输入模型 ID"
-                autoComplete="off"
-                suffix={
-                  <span className="model-arrow" data-testid="llm-model-arrow">
-                    <DownOutlined />
-                  </span>
-                }
-                className="model-autocomplete"
-                data-testid="llm-model"
-              />
-              <Button
-                icon={<CloudDownloadOutlined />}
-                loading={fetchingModels}
-                disabled={!config.endpoint.trim()}
-                onClick={() => {
-                  void handleFetchModels();
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="设置分类">
+          <span className="settings-nav-label">设置分类</span>
+          {SETTINGS_SECTIONS.map((section) => {
+            const active = activeSection === section.id;
+            return (
+              <a
+                key={section.id}
+                href={`#${section.id}`}
+                className={`settings-nav-item${active ? ' is-active' : ''}`}
+                aria-current={active ? 'true' : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  jumpToSection(section.id);
                 }}
-                data-testid="llm-fetch-models"
+                data-testid={`settings-nav-${section.id}`}
               >
-                获取模型列表
-              </Button>
-            </div>
-            {modelFetchNote ? (
-              <span className="field-hint">{modelFetchNote}</span>
-            ) : null}
-          </div>
+                <span className="settings-nav-icon">{section.icon}</span>
+                <span>{section.label}</span>
+              </a>
+            );
+          })}
+        </nav>
 
-          <div className="settings-field">
-            <label htmlFor="llm-api-key">
-              <KeyOutlined /> API Key
-            </label>
-            <Input.Password
-              id="llm-api-key"
-              value={config.apiKey}
-              onChange={(event) => update({ apiKey: event.target.value })}
-              placeholder="sk-…（本地模型可留空）"
-              autoComplete="new-password"
-              spellCheck={false}
-              data-testid="llm-api-key"
-            />
-          </div>
-
-          <div className="settings-field">
-            <label htmlFor="llm-proxy">
-              <LinkOutlined /> 网络代理（可选）
-            </label>
-            <Input
-              id="llm-proxy"
-              value={config.proxy}
-              onChange={(event) => update({ proxy: event.target.value })}
-              placeholder="http://127.0.0.1:7897"
-              autoComplete="off"
-              spellCheck={false}
-              data-testid="llm-proxy"
-            />
-          </div>
-
-          <div className="settings-actions">
-            <Button
-              type="primary"
-              icon={<CheckCircleOutlined />}
-              disabled={!dirty}
-              onClick={handleSave}
-              data-testid="llm-save-settings"
-            >
-              保存设置
-            </Button>
-            <Button
-              icon={<ApiOutlined />}
-              loading={testing}
-              disabled={!ready}
-              onClick={() => {
-                void handleTest();
-              }}
-              data-testid="llm-test-button"
-            >
-              测试连接
-            </Button>
-          </div>
-        </section>
-
-        <div className="settings-side">
-          <section className="panel settings-panel reveal reveal-delay-1">
-            <div className="settings-panel-head">
-              <div className="settings-panel-title">
+        <div className="settings-sections">
+          <section
+            id="settings-ai"
+            className="panel settings-section reveal"
+            aria-labelledby="settings-ai-title"
+          >
+            <header className="settings-section-head">
+              <div className="settings-section-title">
                 <span className="settings-icon">
-                  <SyncOutlined />
-              </span>
-              <div>
-                <h2>扫描策略</h2>
-              </div>
-              </div>
-            </div>
-
-            <div className="policy-list">
-              <div className="policy-row">
-                <span className="policy-icon">
-                  <ClockCircleOutlined />
+                  <ExperimentOutlined />
                 </span>
                 <div>
-                  <strong>上次扫描</strong>
-                  <span>
-                    {report ? formatDateTime(report.scannedAt) : '尚未扫描'}
-                    {report &&
-                    autoScanDays > 0 &&
-                    !isScanFresh(report.scannedAt, now, autoScanDays)
-                      ? '（已过期）'
-                      : ''}
-                  </span>
+                  <h2 id="settings-ai-title">AI 研判</h2>
+                  <p>
+                    可选。接入自己的模型辅助判断拿不准的缓存与旧文件；模型只会收到元数据，不会自动勾选或删除。
+                  </p>
                 </div>
               </div>
-              <div className="policy-row">
-                <span className="policy-icon">
-                  <ClockCircleOutlined />
-                </span>
-                <div>
-                  <strong>下次自动扫描</strong>
-                  <span>{nextScanText}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor="large-file-threshold">大文件阈值</label>
-              <div className="threshold-input-row">
-                <InputNumber
-                  id="large-file-threshold"
-                  className="threshold-input"
-                  min={LARGE_FILE_THRESHOLD_MIN_MB}
-                  max={LARGE_FILE_THRESHOLD_MAX_MB}
-                  step={50}
-                  value={thresholdDraft}
-                  onChange={setThresholdDraft}
-                  onBlur={commitThreshold}
-                  onPressEnter={commitThreshold}
-                  addonAfter="MB"
-                  data-testid="settings-large-file-threshold"
+              <div className="settings-switch">
+                <span>{!ready ? '未配置模型' : active ? '已启用' : '已关闭'}</span>
+                <Switch
+                  checked={active}
+                  disabled={!ready}
+                  onChange={setEnabled}
+                  aria-label="启用 AI 研判"
+                  data-testid="llm-enabled"
                 />
-                <Button
-                  size="small"
-                  type="text"
-                  onClick={() => {
-                    setThresholdDraft(500);
-                    setLargeFileThresholdMb(500);
-                  }}
-                  data-testid="settings-large-file-threshold-reset"
-                >
-                  恢复默认 500 MB
-                </Button>
               </div>
-              <span className="field-hint">
-                用户目录中大于等于该大小的文件会进入「大文件」列表，并从 AI 候选中排除。范围 50–10240 MB；修改后重新扫描生效。
-              </span>
+            </header>
+
+            <div className="settings-section-body">
+              <div className="settings-form-grid">
+                <div className="settings-field is-full">
+                  <label htmlFor="llm-endpoint">
+                    <ApiOutlined /> 接口地址
+                  </label>
+                  <Input
+                    id="llm-endpoint"
+                    value={config.endpoint}
+                    onChange={(event) => update({ endpoint: event.target.value })}
+                    placeholder={protocolCopy.placeholder}
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="llm-endpoint"
+                  />
+                  <span className="field-hint">{protocolCopy.endpointHint}</span>
+                </div>
+
+                <div className="settings-field">
+                  <label htmlFor="llm-protocol">
+                    <ApiOutlined /> API 协议
+                  </label>
+                  <Select
+                    id="llm-protocol"
+                    value={config.protocol}
+                    options={PROTOCOL_OPTIONS}
+                    onChange={(protocol) =>
+                      handleProtocolChange(protocol as LlmProtocol)
+                    }
+                    data-testid="llm-protocol"
+                  />
+                </div>
+
+                <div className="settings-field">
+                  <label htmlFor="llm-model">
+                    <SettingOutlined /> 模型名称
+                  </label>
+                  <div className="model-fetch-row">
+                    <AutoComplete
+                      id="llm-model"
+                      value={config.model}
+                      onChange={(value) => update({ model: value })}
+                      options={modelOptions.map((model) => ({ value: model }))}
+                      placeholder="从模型列表选择，或手动输入模型 ID"
+                      autoComplete="off"
+                      suffix={
+                        <span className="model-arrow" data-testid="llm-model-arrow">
+                          <DownOutlined />
+                        </span>
+                      }
+                      className="model-autocomplete"
+                      data-testid="llm-model"
+                    />
+                    <Button
+                      icon={<CloudDownloadOutlined />}
+                      loading={fetchingModels}
+                      disabled={!config.endpoint.trim()}
+                      onClick={() => {
+                        void handleFetchModels();
+                      }}
+                      data-testid="llm-fetch-models"
+                    >
+                      获取模型列表
+                    </Button>
+                  </div>
+                  {modelFetchNote ? (
+                    <span className="field-hint">{modelFetchNote}</span>
+                  ) : null}
+                </div>
+
+                <div className="settings-field">
+                  <label htmlFor="llm-api-key">
+                    <KeyOutlined /> API Key
+                  </label>
+                  <Input.Password
+                    id="llm-api-key"
+                    value={config.apiKey}
+                    onChange={(event) => update({ apiKey: event.target.value })}
+                    placeholder="sk-…（本地模型可留空）"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    data-testid="llm-api-key"
+                  />
+                </div>
+
+                <div className="settings-field">
+                  <label htmlFor="llm-proxy">
+                    <LinkOutlined /> 网络代理（可选）
+                  </label>
+                  <Input
+                    id="llm-proxy"
+                    value={config.proxy}
+                    onChange={(event) => update({ proxy: event.target.value })}
+                    placeholder="http://127.0.0.1:7897"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="llm-proxy"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div className="scan-policy-actions">
-              {scanning ? (
+            <footer className="settings-section-footer">
+              <span
+                className={`settings-save-state${dirty ? ' is-dirty' : ''}`}
+              >
+                {dirty ? '有未保存的更改' : '模型设置已保存到本机'}
+              </span>
+              <div className="settings-footer-actions">
                 <Button
-                  danger
-                  icon={<StopOutlined />}
-                  onClick={cancelScan}
-                  data-testid="settings-cancel-scan"
+                  icon={<ApiOutlined />}
+                  loading={testing}
+                  disabled={!ready}
+                  onClick={() => {
+                    void handleTest();
+                  }}
+                  data-testid="llm-test-button"
                 >
-                  停止扫描
+                  测试连接
                 </Button>
-              ) : (
                 <Button
                   type="primary"
-                  ghost
-                  icon={<SyncOutlined />}
-                  onClick={requestScanFlow}
-                  data-testid="settings-scan-now"
+                  icon={<CheckCircleOutlined />}
+                  disabled={!dirty}
+                  onClick={handleSave}
+                  data-testid="llm-save-settings"
                 >
-                  立即扫描
+                  保存设置
                 </Button>
-              )}
-            </div>
+              </div>
+            </footer>
           </section>
 
-          <section className="panel settings-panel reveal reveal-delay-2">
-            <div className="settings-panel-head">
-              <div className="settings-panel-title">
+          <section
+            id="settings-scan"
+            className="panel settings-section reveal reveal-delay-1"
+            aria-labelledby="settings-scan-title"
+          >
+            <header className="settings-section-head">
+              <div className="settings-section-title">
                 <span className="settings-icon">
-                  <RollbackOutlined />
+                  <SyncOutlined />
                 </span>
                 <div>
-                  <h2>清理偏好</h2>
+                  <h2 id="settings-scan-title">清理与扫描</h2>
+                  <p>控制清理方式、自动扫描间隔、大文件阈值与管理员权限。</p>
+                </div>
+              </div>
+            </header>
+
+            <div className="settings-section-body">
+              <div className="settings-list">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong>默认清理方式</strong>
+                    <span>
+                      默认移入回收站；选择永久删除时，每次清理都会要求勾选确认。
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <Segmented
+                      aria-labelledby="default-clean-mode-label"
+                      value={cleanMode}
+                      onChange={(value) =>
+                        setCleanMode(value as typeof cleanMode)
+                      }
+                      options={[
+                        { value: 'recycle', label: '移入回收站' },
+                        { value: 'permanent', label: '永久删除' },
+                      ]}
+                      data-testid="settings-clean-mode"
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong id="auto-scan-label">自动扫描</strong>
+                    <span>
+                      上次扫描：{report ? formatDateTime(report.scannedAt) : '尚未扫描'}
+                      {report &&
+                      autoScanDays > 0 &&
+                      !isScanFresh(report.scannedAt, now, autoScanDays)
+                        ? '（已过期）'
+                        : ''}
+                      ；下次自动扫描：{nextScanText}
+                      。自动扫描只读取磁盘占用，不会自动清理任何文件。
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <Select<number>
+                      aria-labelledby="auto-scan-label"
+                      value={autoScanDays}
+                      onChange={setAutoScanDays}
+                      options={AUTO_SCAN_DAY_OPTIONS.map((days) => ({
+                        value: days,
+                        label:
+                          days === 0
+                            ? '从不自动扫描'
+                            : days === 1
+                              ? '每天检查一次'
+                              : `每 ${days} 天检查一次`,
+                      }))}
+                      data-testid="settings-auto-scan"
+                    />
+                    {scanning ? (
+                      <Button
+                        danger
+                        icon={<StopOutlined />}
+                        onClick={cancelScan}
+                        data-testid="settings-cancel-scan"
+                      >
+                        停止扫描
+                      </Button>
+                    ) : (
+                      <Button
+                        icon={<SyncOutlined />}
+                        onClick={requestScanFlow}
+                        data-testid="settings-scan-now"
+                      >
+                        立即扫描
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong>大文件阈值</strong>
+                    <span>
+                      用户目录中大于等于该大小的文件会进入「大文件」列表，并从 AI 候选中排除。范围
+                      50–10240 MB，修改后重新扫描生效。
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <InputNumber
+                      id="large-file-threshold"
+                      className="threshold-input"
+                      min={LARGE_FILE_THRESHOLD_MIN_MB}
+                      max={LARGE_FILE_THRESHOLD_MAX_MB}
+                      step={50}
+                      value={thresholdDraft}
+                      onChange={setThresholdDraft}
+                      onBlur={commitThreshold}
+                      onPressEnter={commitThreshold}
+                      addonAfter="MB"
+                      data-testid="settings-large-file-threshold"
+                    />
+                    <Button
+                      size="small"
+                      type="text"
+                      onClick={() => {
+                        setThresholdDraft(500);
+                        setLargeFileThresholdMb(500);
+                      }}
+                      data-testid="settings-large-file-threshold-reset"
+                    >
+                      恢复 500 MB
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong>系统权限</strong>
+                    <span>
+                      {isAdmin
+                        ? '当前以管理员身份运行，可以清理需要管理员权限的系统项目。'
+                        : '当前为标准权限。部分系统清理项目需要管理员权限，以管理员身份重启后可处理。'}
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <span
+                      className={`risk-pill ${
+                        isAdmin ? 'risk-pill-safe' : 'risk-pill-caution'
+                      }`}
+                    >
+                      <span className="risk-pill-dot" />
+                      {isAdmin ? '管理员模式' : '标准权限'}
+                    </span>
+                    {!isAdmin ? <RelaunchButton size="small" /> : null}
+                  </div>
                 </div>
               </div>
             </div>
-
-            <div className="settings-field">
-              <label id="default-clean-mode-label">默认清理方式</label>
-              <Segmented
-                aria-labelledby="default-clean-mode-label"
-                value={cleanMode}
-                onChange={(value) =>
-                  setCleanMode(value as typeof cleanMode)
-                }
-                options={[
-                  { value: 'recycle', label: '移入回收站' },
-                  { value: 'permanent', label: '永久删除' },
-                ]}
-                data-testid="settings-clean-mode"
-              />
-              <span className="field-hint">
-                默认移入回收站；选择永久删除时，每次清理都会要求勾选确认。
-              </span>
-            </div>
-
-            <div className="settings-field">
-              <label id="auto-scan-label">自动扫描</label>
-              <Select<number>
-                aria-labelledby="auto-scan-label"
-                value={autoScanDays}
-                onChange={setAutoScanDays}
-                options={AUTO_SCAN_DAY_OPTIONS.map((days) => ({
-                  value: days,
-                  label:
-                    days === 0
-                      ? '从不自动扫描'
-                      : days === 1
-                        ? '每天检查一次'
-                        : `每 ${days} 天检查一次`,
-                }))}
-                data-testid="settings-auto-scan"
-              />
-              <span className="field-hint">
-                自动扫描只读取磁盘占用，不会自动清理任何文件。
-              </span>
-            </div>
           </section>
 
-          <section className="panel settings-panel reveal reveal-delay-2">
-            <div className="settings-panel-head">
-              <div className="settings-panel-title">
+          <section
+            id="settings-appearance"
+            className="panel settings-section reveal reveal-delay-1"
+            aria-labelledby="settings-appearance-title"
+          >
+            <header className="settings-section-head">
+              <div className="settings-section-title">
                 <span className="settings-icon">
                   {themePreference === 'dark' ? (
                     <MoonOutlined />
@@ -675,275 +779,313 @@ function SettingsForm() {
                   )}
                 </span>
                 <div>
-                  <h2>外观</h2>
+                  <h2 id="settings-appearance-title">外观</h2>
+                  <p>选择界面主题；跟随系统时会随 Windows 的深浅色设置自动切换。</p>
                 </div>
               </div>
-            </div>
+            </header>
 
-            <div className="settings-field">
-              <label id="theme-preference-label">主题</label>
-              <Segmented<ThemePreference>
-                aria-labelledby="theme-preference-label"
-                value={themePreference}
-                onChange={setThemePreference}
-                options={[
-                  { value: 'system', label: '跟随系统' },
-                  {
-                    value: 'light',
-                    label: '浅色',
-                    icon: <SunOutlined />,
-                  },
-                  {
-                    value: 'dark',
-                    label: '深色',
-                    icon: <MoonOutlined />,
-                  },
-                ]}
-                data-testid="settings-theme"
-              />
-              <span className="field-hint">
-                跟随系统时，会随 Windows 的深浅色设置自动切换。
-              </span>
+            <div className="settings-section-body">
+              <div className="settings-list">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong id="theme-preference-label">主题</strong>
+                    <span>深色主题适合夜间使用，浅色主题在强光环境下更清晰。</span>
+                  </div>
+                  <div className="settings-row-control">
+                    <Segmented<ThemePreference>
+                      aria-labelledby="theme-preference-label"
+                      value={themePreference}
+                      onChange={setThemePreference}
+                      options={[
+                        { value: 'system', label: '跟随系统' },
+                        {
+                          value: 'light',
+                          label: '浅色',
+                          icon: <SunOutlined />,
+                        },
+                        {
+                          value: 'dark',
+                          label: '深色',
+                          icon: <MoonOutlined />,
+                        },
+                      ]}
+                      data-testid="settings-theme"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
-          <section className="panel settings-panel reveal reveal-delay-2">
-            <div className="settings-panel-head">
-              <div className="settings-panel-title">
+          <section
+            id="settings-update"
+            className="panel settings-section reveal"
+            data-testid="settings-update"
+            aria-labelledby="settings-update-title"
+          >
+            <header className="settings-section-head">
+              <div className="settings-section-title">
                 <span className="settings-icon">
-                  <SafetyCertificateOutlined />
+                  <RocketOutlined />
                 </span>
                 <div>
-                  <h2>系统权限</h2>
+                  <h2 id="settings-update-title">软件更新</h2>
+                  <p>
+                    通过 GitHub Releases 检查最新稳定版；下载后校验 SHA-256，再以被动模式安装并自动重启应用。
+                  </p>
                 </div>
               </div>
-              <span
-                className={`risk-pill ${
-                  isAdmin ? 'risk-pill-safe' : 'risk-pill-caution'
-                }`}
-              >
-                <span className="risk-pill-dot" />
-                {isAdmin ? '管理员模式' : '标准权限'}
+              <span className="settings-version">
+                v{appInfo?.version ?? updateInfo?.currentVersion ?? '—'}
               </span>
-            </div>
+            </header>
 
-            {!isAdmin ? <RelaunchButton block /> : null}
+            <div className="settings-section-body">
+              <div className="settings-list">
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong>启动时自动检查更新</strong>
+                    <span>
+                      应用启动时静默检查一次；发现新版本会在窗口顶部提示，不会自动下载或安装。
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <Switch
+                      checked={autoCheckUpdates}
+                      onChange={setAutoCheckUpdates}
+                      aria-label="启动时自动检查更新"
+                      data-testid="settings-auto-check-updates"
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <strong>更新状态</strong>
+                    <span>
+                      {!isDesktop
+                        ? '浏览器演示模式不会联网检查更新，更新功能请在 Windows 桌面端使用。'
+                        : updateLastCheckedAt
+                          ? `最近检查：${formatDateTime(updateLastCheckedAt)}`
+                          : '尚未检查更新。'}
+                    </span>
+                  </div>
+                  <div className="settings-row-control">
+                    <Button
+                      icon={<CloudDownloadOutlined />}
+                      loading={updateChecking}
+                      disabled={
+                        !isDesktop ||
+                        updateChecking ||
+                        updateTransferring ||
+                        updateInstalling
+                      }
+                      onClick={() => {
+                        void checkUpdate();
+                      }}
+                      data-testid="settings-check-update"
+                    >
+                      检查更新
+                    </Button>
+                    {updateInfo?.htmlUrl ? (
+                      <Button
+                        type="text"
+                        onClick={() => {
+                          void handleOpenRelease(updateInfo.htmlUrl);
+                        }}
+                      >
+                        打开发布页
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              {updateError ? (
+                <div
+                  className="settings-update-error"
+                  role="alert"
+                  data-testid="settings-update-error"
+                >
+                  {updateError}
+                </div>
+              ) : null}
+
+              {updateInfo && !updateInfo.hasUpdate ? (
+                <div
+                  className="settings-update-status"
+                  data-testid="settings-update-current"
+                >
+                  当前已是最新版本（v{updateInfo.currentVersion}）
+                  {updateLastCheckedAt
+                    ? ` · ${formatDateTime(updateLastCheckedAt)} 检查`
+                    : ''}
+                </div>
+              ) : null}
+
+              {updateInfo?.hasUpdate ? (
+                <div
+                  className="settings-update-card"
+                  data-testid="settings-update-available"
+                >
+                  <div className="settings-update-title">
+                    发现新版本 <strong>v{updateInfo.latestVersion}</strong>
+                  </div>
+                  {updateInfo.notes ? (
+                    <pre className="settings-update-notes">{updateInfo.notes}</pre>
+                  ) : null}
+                  {updateTransferring ? (
+                    <div
+                      className="settings-update-progress"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={updatePercent}
+                    >
+                      <div className="settings-update-progress-head">
+                        <span>
+                          {updateDownload?.status === 'verifying'
+                            ? '正在校验更新文件…'
+                            : '正在下载更新…'}
+                        </span>
+                        <strong>{updatePercent}%</strong>
+                      </div>
+                      <div className="settings-update-progress-track">
+                        <span style={{ width: `${updatePercent}%` }} />
+                      </div>
+                    </div>
+                  ) : null}
+                  {updateInstalling ? (
+                    <div className="settings-update-status" role="status">
+                      正在安装更新，应用将自动重启…
+                    </div>
+                  ) : null}
+                  <div className="settings-update-actions">
+                    {updateInfo.downloadAvailable ? (
+                      <Button
+                        type="primary"
+                        icon={<CloudDownloadOutlined />}
+                        loading={updateTransferring || updateInstalling}
+                        disabled={updateTransferring || updateInstalling}
+                        onClick={() => {
+                          void installUpdate();
+                        }}
+                        data-testid="settings-install-update"
+                      >
+                        {updateReady ? '重启并安装' : '下载并安装'}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="primary"
+                        onClick={() => {
+                          void handleOpenRelease(updateInfo.htmlUrl);
+                        }}
+                      >
+                        前往发布页下载
+                      </Button>
+                    )}
+                    {updateInfo.assetSize > 0 ? (
+                      <span className="field-hint">
+                        安装包约 {formatBytes(updateInfo.assetSize)}
+                      </span>
+                    ) : null}
+                  </div>
+                  {!updateInfo.downloadAvailable ? (
+                    <p className="field-hint">
+                      该发布没有带校验值的安装包，请从发布页手动下载安装。
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          <section
+            id="settings-exclusions"
+            className="panel settings-section reveal"
+            aria-labelledby="settings-exclusions-title"
+          >
+            <header className="settings-section-head">
+              <div className="settings-section-title">
+                <span className="settings-icon">
+                  <EyeInvisibleOutlined />
+                </span>
+                <div>
+                  <h2 id="settings-exclusions-title">排除的清理项目</h2>
+                  <p>
+                    勾选表示「永不扫描、永不清理」该规则；排除只会让程序少做，不会增加任何删除范围。
+                  </p>
+                </div>
+              </div>
+              <span className="settings-version">
+                已排除 {excludedRuleIds.length} / {CLEANUP_RULES.length}
+              </span>
+            </header>
+
+            <div className="settings-section-body">
+              <div className="settings-row">
+                <div className="settings-row-copy">
+                  <strong>管理排除规则</strong>
+                  <span>
+                    适合保留开发工具缓存、回收站等不想被清理的项目；取消排除后重新扫描即可恢复。
+                  </span>
+                </div>
+                <div className="settings-row-control">
+                  <Button
+                    onClick={() => setExclusionsOpen((open) => !open)}
+                    aria-expanded={exclusionsOpen}
+                    aria-controls="settings-exclusions-grid"
+                    data-testid="settings-exclusions-toggle"
+                  >
+                    {exclusionsOpen
+                      ? '收起规则列表'
+                      : `展开全部规则（${CLEANUP_RULES.length}）`}
+                  </Button>
+                </div>
+              </div>
+
+              {exclusionsOpen ? (
+                <div
+                  id="settings-exclusions-grid"
+                  className="exclusion-grid settings-exclusions-grid"
+                >
+                  {CLEANUP_RULES.map((rule) => {
+                    const excluded = excludedRuleIds.includes(rule.id);
+                    return (
+                      <div
+                        key={rule.id}
+                        className={`exclusion-item${excluded ? ' is-excluded' : ''}`}
+                      >
+                        <Checkbox
+                          checked={excluded}
+                          onChange={(event) => {
+                            const next = event.target.checked
+                              ? [...excludedRuleIds, rule.id]
+                              : excludedRuleIds.filter((id) => id !== rule.id);
+                            void setExcludedRuleIds(next).catch((error) => {
+                              message.error(getErrorMessage(error));
+                            });
+                          }}
+                          data-testid={`exclusion-${rule.id}`}
+                        >
+                          <span className="exclusion-main">
+                            <strong>{rule.title}</strong>
+                            <span>
+                              {RISK_META[rule.risk].label} ·{' '}
+                              {rule.tags.join(' / ')}
+                            </span>
+                          </span>
+                        </Checkbox>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </section>
         </div>
       </div>
-
-      <section className="panel settings-panel settings-exclusions reveal">
-        <div className="settings-panel-head">
-          <div className="settings-panel-title">
-            <span className="settings-icon">
-              <EyeInvisibleOutlined />
-            </span>
-            <div>
-              <h2>排除的清理项目</h2>
-            </div>
-          </div>
-          <span className="settings-version">
-            已排除 {excludedRuleIds.length} / {CLEANUP_RULES.length}
-          </span>
-        </div>
-        <p className="field-hint settings-exclusions-hint">
-          勾选表示「永不扫描、永不清理」该规则。适合想自己保留的缓存（例如开发工具缓存或回收站）。排除只会让程序少做，不会增加任何删除范围；取消排除后重新扫描即可再次看到该规则。
-        </p>
-        <div className="exclusion-grid">
-          {CLEANUP_RULES.map((rule) => {
-            const excluded = excludedRuleIds.includes(rule.id);
-            return (
-              <div
-                key={rule.id}
-                className={`exclusion-item${excluded ? ' is-excluded' : ''}`}
-              >
-                <Checkbox
-                  checked={excluded}
-                  onChange={(event) => {
-                    const next = event.target.checked
-                      ? [...excludedRuleIds, rule.id]
-                      : excludedRuleIds.filter((id) => id !== rule.id);
-                    void setExcludedRuleIds(next).catch((error) => {
-                      message.error(getErrorMessage(error));
-                    });
-                  }}
-                  data-testid={`exclusion-${rule.id}`}
-                >
-                  <span className="exclusion-main">
-                    <strong>{rule.title}</strong>
-                    <span>
-                      {RISK_META[rule.risk].label} · {rule.tags.join(' / ')}
-                    </span>
-                  </span>
-                </Checkbox>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section
-        className="panel settings-panel settings-update reveal"
-        data-testid="settings-update"
-      >
-        <div className="settings-panel-head">
-          <div className="settings-panel-title">
-            <span className="settings-icon">
-              <RocketOutlined />
-            </span>
-            <div>
-              <h2>软件更新</h2>
-            </div>
-          </div>
-          <span className="settings-version">
-            v{appInfo?.version ?? updateInfo?.currentVersion ?? '—'}
-          </span>
-        </div>
-
-        <div className="settings-toggle-row">
-          <span>启动时自动检查更新</span>
-          <Switch
-            checked={autoCheckUpdates}
-            onChange={setAutoCheckUpdates}
-            aria-label="启动时自动检查更新"
-            data-testid="settings-auto-check-updates"
-          />
-        </div>
-        <p className="field-hint">
-          通过 GitHub Releases 检查最新稳定版。下载后先校验 SHA-256，再以被动模式运行安装程序并自动重启应用。
-        </p>
-        {!isDesktop ? (
-          <p className="field-hint">
-            更新功能仅在 Windows 桌面端可用，浏览器演示模式不会联网。
-          </p>
-        ) : null}
-
-        <div className="settings-update-actions">
-          <Button
-            icon={<CloudDownloadOutlined />}
-            loading={updateChecking}
-            disabled={
-              !isDesktop ||
-              updateChecking ||
-              updateTransferring ||
-              updateInstalling
-            }
-            onClick={() => {
-              void checkUpdate();
-            }}
-            data-testid="settings-check-update"
-          >
-            检查更新
-          </Button>
-          {updateInfo?.htmlUrl ? (
-            <Button
-              type="text"
-              onClick={() => {
-                void handleOpenRelease(updateInfo.htmlUrl);
-              }}
-            >
-              打开发布页
-            </Button>
-          ) : null}
-        </div>
-
-        {updateError ? (
-          <div
-            className="settings-update-error"
-            role="alert"
-            data-testid="settings-update-error"
-          >
-            {updateError}
-          </div>
-        ) : null}
-
-        {updateInfo && !updateInfo.hasUpdate ? (
-          <div
-            className="settings-update-status"
-            data-testid="settings-update-current"
-          >
-            当前已是最新版本（v{updateInfo.currentVersion}）
-            {updateLastCheckedAt
-              ? ` · ${formatDateTime(updateLastCheckedAt)} 检查`
-              : ''}
-          </div>
-        ) : null}
-
-        {updateInfo?.hasUpdate ? (
-          <div
-            className="settings-update-card"
-            data-testid="settings-update-available"
-          >
-            <div className="settings-update-title">
-              发现新版本 <strong>v{updateInfo.latestVersion}</strong>
-            </div>
-            {updateInfo.notes ? (
-              <pre className="settings-update-notes">{updateInfo.notes}</pre>
-            ) : null}
-            {updateTransferring ? (
-              <div
-                className="settings-update-progress"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={updatePercent}
-              >
-                <div className="settings-update-progress-head">
-                  <span>
-                    {updateDownload?.status === 'verifying'
-                      ? '正在校验更新文件…'
-                      : '正在下载更新…'}
-                  </span>
-                  <strong>{updatePercent}%</strong>
-                </div>
-                <div className="settings-update-progress-track">
-                  <span style={{ width: `${updatePercent}%` }} />
-                </div>
-              </div>
-            ) : null}
-            {updateInstalling ? (
-              <div className="settings-update-status" role="status">
-                正在安装更新，应用将自动重启…
-              </div>
-            ) : null}
-            <div className="settings-update-actions">
-              {updateInfo.downloadAvailable ? (
-                <Button
-                  type="primary"
-                  icon={<CloudDownloadOutlined />}
-                  loading={updateTransferring || updateInstalling}
-                  disabled={updateTransferring || updateInstalling}
-                  onClick={() => {
-                    void installUpdate();
-                  }}
-                  data-testid="settings-install-update"
-                >
-                  {updateReady ? '重启并安装' : '下载并安装'}
-                </Button>
-              ) : (
-                <Button
-                  type="primary"
-                  onClick={() => {
-                    void handleOpenRelease(updateInfo.htmlUrl);
-                  }}
-                >
-                  前往发布页下载
-                </Button>
-              )}
-              {updateInfo.assetSize > 0 ? (
-                <span className="field-hint">
-                  安装包约 {formatBytes(updateInfo.assetSize)}
-                </span>
-              ) : null}
-            </div>
-            {!updateInfo.downloadAvailable ? (
-              <p className="field-hint">
-                该发布没有带校验值的安装包，请从发布页手动下载安装。
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
 
       <Modal
         open={modelPickerOpen}
