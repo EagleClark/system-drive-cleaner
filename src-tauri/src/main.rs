@@ -39,7 +39,11 @@ fn main() {
       cleaner::ai_rule_tree_children,
       cleaner::get_history,
       cleaner::clear_history,
-      cleaner::relaunch_as_admin
+      cleaner::relaunch_as_admin,
+      cleaner::check_for_update,
+      cleaner::get_update_state,
+      cleaner::start_update_download,
+      cleaner::install_update
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

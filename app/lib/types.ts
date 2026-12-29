@@ -190,3 +190,39 @@ export interface AppInfo {
   isAdmin: boolean;
   sessionId: string;
 }
+
+export interface UpdateInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  name: string;
+  notes: string;
+  publishedAt: string;
+  htmlUrl: string;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number;
+  assetDigest: string | null;
+  downloadAvailable: boolean;
+}
+
+export type UpdateDownloadStatus =
+  | 'idle'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'error';
+
+export interface UpdateDownloadState {
+  status: UpdateDownloadStatus;
+  downloadedBytes: number;
+  totalBytes: number;
+  version: string | null;
+  installerPath: string | null;
+  message: string | null;
+}
+
+export interface UpdateSnapshot {
+  info: UpdateInfo | null;
+  download: UpdateDownloadState;
+}

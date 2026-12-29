@@ -3,12 +3,15 @@ import type {
   AiCandidate,
   ScanChecklistItem,
   ScanJobMode,
+  ScanReport,
   ScanStateSnapshot,
 } from '../types';
 import { demoCandidates, demoScanReport } from './demoData';
 
 const STEP_MS = 80;
 const STORAGE_KEY = 'purgepop-demo-scan-v1';
+const THRESHOLD_STORAGE_KEY = 'purgepop-demo-scan-threshold';
+const DEFAULT_LARGE_FILE_THRESHOLD_BYTES = 500 * 1024 * 1024;
 
 let state = idleScanState();
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -17,6 +20,7 @@ let pendingCandidates: AiCandidate[] = [];
 let nextItem = 0;
 let currentItem = -1;
 let activeMode: ScanJobMode = 'full';
+let scanThresholdBytes = DEFAULT_LARGE_FILE_THRESHOLD_BYTES;
 
 function idleScanState(): ScanStateSnapshot {
   return {
@@ -44,6 +48,10 @@ function persist() {
   }
   try {
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.sessionStorage.setItem(
+      THRESHOLD_STORAGE_KEY,
+      String(scanThresholdBytes),
+    );
   } catch {
     // 会话存储不可用时仅保留当前页面的演示任务。
   }
@@ -55,6 +63,7 @@ function clearPersisted() {
   }
   try {
     window.sessionStorage.removeItem(STORAGE_KEY);
+    window.sessionStorage.removeItem(THRESHOLD_STORAGE_KEY);
   } catch {
     // 忽略。
   }
@@ -78,11 +87,17 @@ function restorePersisted() {
       return;
     }
     state = saved;
+    const storedThreshold = Number(
+      window.sessionStorage.getItem(THRESHOLD_STORAGE_KEY),
+    );
+    if (Number.isFinite(storedThreshold) && storedThreshold > 0) {
+      scanThresholdBytes = storedThreshold;
+    }
     if (state.status !== 'running') {
       return;
     }
     activeMode = state.mode;
-    pendingReport = demoScanReport();
+    pendingReport = applyLargeFileThreshold(demoScanReport(), scanThresholdBytes);
     pendingCandidates = demoCandidates();
     currentItem = state.items.findIndex((item) => item.status === 'running');
     const firstPending = state.items.findIndex((item) => item.status === 'pending');
@@ -101,7 +116,22 @@ function stopTimer() {
   }
 }
 
-function initialItems(mode: ScanJobMode): ScanChecklistItem[] {
+function applyLargeFileThreshold(
+  report: ScanReport,
+  thresholdBytes: number,
+): ScanReport {
+  return {
+    ...report,
+    largeFiles: report.largeFiles.filter(
+      (candidate) => candidate.sizeBytes >= thresholdBytes,
+    ),
+  };
+}
+
+function initialItems(
+  mode: ScanJobMode,
+  thresholdBytes: number,
+): ScanChecklistItem[] {
   const items: ScanChecklistItem[] = [];
 
   if (mode !== 'candidates') {
@@ -122,7 +152,7 @@ function initialItems(mode: ScanJobMode): ScanChecklistItem[] {
   if (mode !== 'candidates') {
     items.push({
       key: 'large-files',
-      title: '扫描大文件',
+      title: `扫描大文件（≥ ${Math.round(thresholdBytes / (1024 * 1024))} MB）`,
       group: 'large-files',
       risk: null,
       status: 'pending',
@@ -222,19 +252,26 @@ function step() {
   finishScan();
 }
 
-export function demoStartScan(mode: ScanJobMode): ScanStateSnapshot {
+export function demoStartScan(
+  mode: ScanJobMode,
+  largeFileMinBytes: number = DEFAULT_LARGE_FILE_THRESHOLD_BYTES,
+): ScanStateSnapshot {
   if (state.status === 'running') {
     return cloneState();
   }
 
   stopTimer();
   activeMode = mode;
-  pendingReport = demoScanReport();
+  scanThresholdBytes =
+    Number.isFinite(largeFileMinBytes) && largeFileMinBytes > 0
+      ? largeFileMinBytes
+      : DEFAULT_LARGE_FILE_THRESHOLD_BYTES;
+  pendingReport = applyLargeFileThreshold(demoScanReport(), scanThresholdBytes);
   pendingCandidates = demoCandidates();
   nextItem = 0;
   currentItem = -1;
 
-  const items = initialItems(mode);
+  const items = initialItems(mode, scanThresholdBytes);
   state = {
     scanId: state.scanId + 1,
     mode,
@@ -281,6 +318,7 @@ export function resetDemoScanState() {
   pendingCandidates = [];
   nextItem = 0;
   currentItem = -1;
+  scanThresholdBytes = DEFAULT_LARGE_FILE_THRESHOLD_BYTES;
   clearPersisted();
 }
 

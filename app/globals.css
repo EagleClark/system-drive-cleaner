@@ -815,6 +815,81 @@ kbd {
   white-space: nowrap;
 }
 
+/* 更新提示条 */
+
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 10px var(--sp-6);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-line);
+}
+
+.update-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  font-size: 18px;
+}
+
+.update-banner-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+}
+
+.update-banner-copy strong {
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.update-banner-copy span {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.update-banner-copy span.is-error {
+  color: var(--risky);
+}
+
+.update-banner-progress {
+  flex: 0 0 160px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--accent-line);
+  border-radius: var(--r-full);
+}
+
+.update-banner-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+
+.update-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 /* ==========================================================================
    内容区
    ========================================================================== */
@@ -3693,6 +3768,128 @@ kbd {
   margin-top: var(--sp-5);
 }
 
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.threshold-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.threshold-input {
+  width: 180px;
+}
+
+.settings-update {
+  margin-top: var(--sp-5);
+}
+
+.settings-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.settings-update-error {
+  margin-top: var(--sp-3);
+  padding: 10px 12px;
+  color: var(--risky);
+  background: var(--risky-soft);
+  border: 1px solid var(--risky-line);
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.settings-update-status {
+  margin-top: var(--sp-3);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.settings-update-card {
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.settings-update-title {
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.settings-update-title strong {
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.settings-update-notes {
+  max-height: 220px;
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3);
+  overflow: auto;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.settings-update-progress {
+  margin-top: var(--sp-3);
+}
+
+.settings-update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.settings-update-progress-head strong {
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.settings-update-progress-track {
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: var(--r-full);
+}
+
+.settings-update-progress-track span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent-2));
+  border-radius: inherit;
+  transition: width 0.2s ease;
+}
+
 .settings-exclusions-hint {
   margin: 0 0 var(--sp-4);
 }
@@ -4318,7 +4515,8 @@ kbd {
   }
 
   .runtime-banner,
-  .error-bar {
+  .error-bar,
+  .update-banner {
     padding-left: var(--sp-6);
     padding-right: var(--sp-6);
   }
@@ -4407,7 +4605,8 @@ kbd {
   }
 
   .runtime-banner,
-  .error-bar {
+  .error-bar,
+  .update-banner {
     padding-left: 16px;
     padding-right: 16px;
   }

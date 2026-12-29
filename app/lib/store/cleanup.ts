@@ -719,7 +719,9 @@ async function beginScan(mode: ScanJobMode) {
   });
 
   try {
-    const initial = await apiStartScan(mode);
+    const { largeFileThresholdMb } = useSettings.getState();
+    const largeFileMinBytes = Math.round(largeFileThresholdMb * 1024 * 1024);
+    const initial = await apiStartScan(mode, largeFileMinBytes);
     if (generation !== scanPollGeneration) {
       return;
     }

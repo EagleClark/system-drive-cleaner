@@ -13,6 +13,7 @@ import {
   LinkOutlined,
   MoonOutlined,
   RollbackOutlined,
+  RocketOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   SunOutlined,
@@ -25,19 +26,33 @@ import {
   Button,
   Checkbox,
   Input,
+  InputNumber,
   Modal,
   Segmented,
   Select,
   Switch,
 } from 'antd';
-import { apiLlmModels, apiLlmTest } from '../lib/api/cleaner';
-import { formatDateTime, getErrorMessage } from '../lib/format';
+import {
+  apiLlmModels,
+  apiLlmTest,
+  apiOpenExternal,
+} from '../lib/api/cleaner';
+import { isTauriRuntime } from '../lib/desktop';
+import {
+  formatBytes,
+  formatDateTime,
+  getErrorMessage,
+} from '../lib/format';
 import { isLlmActive, isLlmReady, useLlm } from '../lib/store/llm';
 import { useCleanup } from '../lib/store/cleanup';
 import {
   AUTO_SCAN_DAY_OPTIONS,
+  LARGE_FILE_THRESHOLD_MAX_MB,
+  LARGE_FILE_THRESHOLD_MIN_MB,
+  normalizeLargeFileThresholdMb,
   useSettings,
 } from '../lib/store/settings';
+import { useUpdate } from '../lib/store/update';
 import { useTheme, type ThemePreference } from '../lib/store/theme';
 import { CLEANUP_RULES, RISK_META } from '../lib/rules';
 import { requestScanFlow } from '../lib/scanFlow';
@@ -130,8 +145,28 @@ function SettingsForm() {
   const setCleanMode = useSettings((state) => state.setCleanMode);
   const autoScanDays = useSettings((state) => state.autoScanDays);
   const setAutoScanDays = useSettings((state) => state.setAutoScanDays);
+  const largeFileThresholdMb = useSettings(
+    (state) => state.largeFileThresholdMb,
+  );
+  const setLargeFileThresholdMb = useSettings(
+    (state) => state.setLargeFileThresholdMb,
+  );
+  const autoCheckUpdates = useSettings((state) => state.autoCheckUpdates);
+  const setAutoCheckUpdates = useSettings(
+    (state) => state.setAutoCheckUpdates,
+  );
+  const appInfo = useCleanup((state) => state.appInfo);
   const themePreference = useTheme((state) => state.preference);
   const setThemePreference = useTheme((state) => state.setPreference);
+  const updateChecking = useUpdate((state) => state.checking);
+  const updateInstalling = useUpdate((state) => state.installing);
+  const updateInfo = useUpdate((state) => state.info);
+  const updateDownload = useUpdate((state) => state.download);
+  const updateError = useUpdate((state) => state.error);
+  const updateLastCheckedAt = useUpdate((state) => state.lastCheckedAt);
+  const checkUpdate = useUpdate((state) => state.check);
+  const installUpdate = useUpdate((state) => state.install);
+  const isDesktop = isTauriRuntime();
 
   const [config, setConfig] = useState<LlmConfig>(savedConfig);
   const [enabled, setEnabled] = useState(savedEnabled);
@@ -142,6 +177,9 @@ function SettingsForm() {
   const [pickedModels, setPickedModels] = useState<string[]>([]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelFetchNote, setModelFetchNote] = useState('');
+  const [thresholdDraft, setThresholdDraft] = useState<number | null>(
+    largeFileThresholdMb,
+  );
 
   const ready = isLlmReady(config);
   const active = isLlmActive(config, enabled);
@@ -163,6 +201,35 @@ function SettingsForm() {
     ],
   );
   const isAdmin = Boolean(drive?.isAdmin);
+  const updateTransferring =
+    updateDownload?.status === 'downloading' ||
+    updateDownload?.status === 'verifying';
+  const updateReady =
+    updateDownload?.status === 'ready' &&
+    updateDownload.version === updateInfo?.latestVersion;
+  const updatePercent =
+    updateDownload && updateDownload.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (updateDownload.downloadedBytes / updateDownload.totalBytes) * 100,
+          ),
+        )
+      : 0;
+
+  const commitThreshold = () => {
+    const next = normalizeLargeFileThresholdMb(thresholdDraft);
+    setThresholdDraft(next);
+    setLargeFileThresholdMb(next);
+  };
+
+  const handleOpenRelease = async (url: string) => {
+    try {
+      await apiOpenExternal(url);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    }
+  };
 
   const update = (patch: Partial<LlmConfig>) => {
     if (patch.endpoint !== undefined || patch.protocol !== undefined) {
@@ -297,7 +364,7 @@ function SettingsForm() {
     <div className="app-page settings-page">
       <PageIntro
         title={PAGE_TITLE}
-        description="这里管理与清理相关的本机设置：AI 连接、清理偏好与系统权限。更改会立即保存到本机。"
+        description="这里管理与清理相关的本机设置：AI 连接、清理偏好、外观、软件更新与系统权限。更改会立即保存到本机。"
       />
 
       <ScanStrip />
@@ -484,6 +551,39 @@ function SettingsForm() {
                   <span>{nextScanText}</span>
                 </div>
               </div>
+            </div>
+
+            <div className="settings-field">
+              <label htmlFor="large-file-threshold">大文件阈值</label>
+              <div className="threshold-input-row">
+                <InputNumber
+                  id="large-file-threshold"
+                  className="threshold-input"
+                  min={LARGE_FILE_THRESHOLD_MIN_MB}
+                  max={LARGE_FILE_THRESHOLD_MAX_MB}
+                  step={50}
+                  value={thresholdDraft}
+                  onChange={setThresholdDraft}
+                  onBlur={commitThreshold}
+                  onPressEnter={commitThreshold}
+                  addonAfter="MB"
+                  data-testid="settings-large-file-threshold"
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  onClick={() => {
+                    setThresholdDraft(500);
+                    setLargeFileThresholdMb(500);
+                  }}
+                  data-testid="settings-large-file-threshold-reset"
+                >
+                  恢复默认 500 MB
+                </Button>
+              </div>
+              <span className="field-hint">
+                用户目录中大于等于该大小的文件会进入「大文件」列表，并从 AI 候选中排除。范围 50–10240 MB；修改后重新扫描生效。
+              </span>
             </div>
 
             <div className="scan-policy-actions">
@@ -680,6 +780,169 @@ function SettingsForm() {
             );
           })}
         </div>
+      </section>
+
+      <section
+        className="panel settings-panel settings-update reveal"
+        data-testid="settings-update"
+      >
+        <div className="settings-panel-head">
+          <div className="settings-panel-title">
+            <span className="settings-icon">
+              <RocketOutlined />
+            </span>
+            <div>
+              <h2>软件更新</h2>
+            </div>
+          </div>
+          <span className="settings-version">
+            v{appInfo?.version ?? updateInfo?.currentVersion ?? '—'}
+          </span>
+        </div>
+
+        <div className="settings-toggle-row">
+          <span>启动时自动检查更新</span>
+          <Switch
+            checked={autoCheckUpdates}
+            onChange={setAutoCheckUpdates}
+            aria-label="启动时自动检查更新"
+            data-testid="settings-auto-check-updates"
+          />
+        </div>
+        <p className="field-hint">
+          通过 GitHub Releases 检查最新稳定版。下载后先校验 SHA-256，再以被动模式运行安装程序并自动重启应用。
+        </p>
+        {!isDesktop ? (
+          <p className="field-hint">
+            更新功能仅在 Windows 桌面端可用，浏览器演示模式不会联网。
+          </p>
+        ) : null}
+
+        <div className="settings-update-actions">
+          <Button
+            icon={<CloudDownloadOutlined />}
+            loading={updateChecking}
+            disabled={
+              !isDesktop ||
+              updateChecking ||
+              updateTransferring ||
+              updateInstalling
+            }
+            onClick={() => {
+              void checkUpdate();
+            }}
+            data-testid="settings-check-update"
+          >
+            检查更新
+          </Button>
+          {updateInfo?.htmlUrl ? (
+            <Button
+              type="text"
+              onClick={() => {
+                void handleOpenRelease(updateInfo.htmlUrl);
+              }}
+            >
+              打开发布页
+            </Button>
+          ) : null}
+        </div>
+
+        {updateError ? (
+          <div
+            className="settings-update-error"
+            role="alert"
+            data-testid="settings-update-error"
+          >
+            {updateError}
+          </div>
+        ) : null}
+
+        {updateInfo && !updateInfo.hasUpdate ? (
+          <div
+            className="settings-update-status"
+            data-testid="settings-update-current"
+          >
+            当前已是最新版本（v{updateInfo.currentVersion}）
+            {updateLastCheckedAt
+              ? ` · ${formatDateTime(updateLastCheckedAt)} 检查`
+              : ''}
+          </div>
+        ) : null}
+
+        {updateInfo?.hasUpdate ? (
+          <div
+            className="settings-update-card"
+            data-testid="settings-update-available"
+          >
+            <div className="settings-update-title">
+              发现新版本 <strong>v{updateInfo.latestVersion}</strong>
+            </div>
+            {updateInfo.notes ? (
+              <pre className="settings-update-notes">{updateInfo.notes}</pre>
+            ) : null}
+            {updateTransferring ? (
+              <div
+                className="settings-update-progress"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={updatePercent}
+              >
+                <div className="settings-update-progress-head">
+                  <span>
+                    {updateDownload?.status === 'verifying'
+                      ? '正在校验更新文件…'
+                      : '正在下载更新…'}
+                  </span>
+                  <strong>{updatePercent}%</strong>
+                </div>
+                <div className="settings-update-progress-track">
+                  <span style={{ width: `${updatePercent}%` }} />
+                </div>
+              </div>
+            ) : null}
+            {updateInstalling ? (
+              <div className="settings-update-status" role="status">
+                正在安装更新，应用将自动重启…
+              </div>
+            ) : null}
+            <div className="settings-update-actions">
+              {updateInfo.downloadAvailable ? (
+                <Button
+                  type="primary"
+                  icon={<CloudDownloadOutlined />}
+                  loading={updateTransferring || updateInstalling}
+                  disabled={updateTransferring || updateInstalling}
+                  onClick={() => {
+                    void installUpdate();
+                  }}
+                  data-testid="settings-install-update"
+                >
+                  {updateReady ? '重启并安装' : '下载并安装'}
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  onClick={() => {
+                    void handleOpenRelease(updateInfo.htmlUrl);
+                  }}
+                >
+                  前往发布页下载
+                </Button>
+              )}
+              {updateInfo.assetSize > 0 ? (
+                <span className="field-hint">
+                  安装包约 {formatBytes(updateInfo.assetSize)}
+                </span>
+              ) : null}
+            </div>
+            {!updateInfo.downloadAvailable ? (
+              <p className="field-hint">
+                该发布没有带校验值的安装包，请从发布页手动下载安装。
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       <Modal

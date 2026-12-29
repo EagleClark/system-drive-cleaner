@@ -20,6 +20,8 @@ import { useUi } from './lib/store/ui';
 import { buildThemeConfig } from './lib/theme';
 import { navigateTo } from './lib/navigation';
 import { requestScanFlow } from './lib/scanFlow';
+import { autoCheckForUpdates, useUpdate } from './lib/store/update';
+import { UpdateBanner } from './components/UpdateBanner';
 
 const { Content, Header, Sider } = Layout;
 const GITHUB_URL = 'https://github.com/EagleClark/system-drive-cleaner';
@@ -95,6 +97,8 @@ export default function AppProviders(props: {
   const setAutoCollapsed = useUi((state) => state.setAutoCollapsed);
   const ready = useCleanup((state) => state.ready);
   const scanning = useCleanup((state) => state.scanning);
+  const settingsInitialized = useSettings((state) => state.initialized);
+  const autoCheckUpdates = useSettings((state) => state.autoCheckUpdates);
 
   useEffect(() => {
     initSettings();
@@ -107,6 +111,17 @@ export default function AppProviders(props: {
     document.documentElement.classList.toggle('app-theme-dark', theme === 'dark');
     document.documentElement.classList.toggle('app-theme-light', theme === 'light');
   }, [theme]);
+
+  useEffect(() => {
+    void useUpdate.getState().hydrate();
+  }, []);
+
+  useEffect(() => {
+    if (!settingsInitialized || !autoCheckUpdates) {
+      return;
+    }
+    void autoCheckForUpdates();
+  }, [settingsInitialized, autoCheckUpdates]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -177,6 +192,7 @@ export default function AppProviders(props: {
                 <Header className="app-header">{props.header}</Header>
                 <RuntimeBanner />
                 <ErrorBar />
+                <UpdateBanner />
                 <Content className="app-content">
                   {props.children}
                 </Content>

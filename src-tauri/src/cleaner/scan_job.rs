@@ -75,7 +75,12 @@ impl ScanManager {
     self.cancel.store(true, Ordering::SeqCst);
   }
 
-  pub fn start(&self, app: AppHandle, mode: ScanMode) -> ScanStateSnapshot {
+  pub fn start(
+    &self,
+    app: AppHandle,
+    mode: ScanMode,
+    large_file_min_bytes: u64,
+  ) -> ScanStateSnapshot {
     let mut state = self
       .state
       .lock()
@@ -86,7 +91,7 @@ impl ScanManager {
     }
 
     let scan_id = state.scan_id.saturating_add(1);
-    let items = initial_items(mode);
+    let items = initial_items(mode, large_file_min_bytes);
     let total_count = items.len();
     let previous_report = state.report.clone();
     let previous_candidates = state.candidates.clone();
@@ -110,7 +115,7 @@ impl ScanManager {
     let manager = self.clone();
     std::thread::spawn(move || {
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        manager.run(scan_id, mode, app);
+        manager.run(scan_id, mode, app, large_file_min_bytes);
       }));
 
       if result.is_err() {
@@ -121,7 +126,13 @@ impl ScanManager {
     snapshot
   }
 
-  fn run(&self, scan_id: u64, mode: ScanMode, app: AppHandle) {
+  fn run(
+    &self,
+    scan_id: u64,
+    mode: ScanMode,
+    app: AppHandle,
+    large_file_min_bytes: u64,
+  ) {
     let all = all_rules();
     let rules: Vec<&_> = all
       .iter()
@@ -199,7 +210,7 @@ impl ScanManager {
 
           manager.mark_item_status(scan_id, item_index, "running");
           let started = Instant::now();
-          match scan_candidates_sync(&cancel) {
+          match scan_candidates_sync(&cancel, large_file_min_bytes) {
             Ok(candidates) => {
               let bytes = candidates.iter().fold(0u64, |total, candidate| {
                 total.saturating_add(candidate.size_bytes)
@@ -255,7 +266,7 @@ impl ScanManager {
 
           manager.mark_item_status(scan_id, item_index, "running");
           let started = Instant::now();
-          match scan_large_files_sync(&cancel) {
+          match scan_large_files_sync(&cancel, large_file_min_bytes) {
             Ok(files) => {
               let bytes = files.iter().fold(0u64, |total, candidate| {
                 total.saturating_add(candidate.size_bytes)
@@ -610,7 +621,7 @@ fn idle_snapshot() -> ScanStateSnapshot {
   }
 }
 
-fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
+fn initial_items(mode: ScanMode, large_file_min_bytes: u64) -> Vec<ScanChecklistItem> {
   let mut items = Vec::new();
 
   if mode != ScanMode::Candidates {
@@ -634,7 +645,10 @@ fn initial_items(mode: ScanMode) -> Vec<ScanChecklistItem> {
   if mode != ScanMode::Candidates {
     items.push(ScanChecklistItem {
       key: "large-files".into(),
-      title: "扫描大文件".into(),
+      title: format!(
+        "扫描大文件（≥ {} MB）",
+        large_file_min_bytes / (1024 * 1024)
+      ),
       group: "large-files".into(),
       risk: None,
       status: "pending".into(),
@@ -680,6 +694,7 @@ fn mark_running_as(state: &mut ScanStateSnapshot, status: &str) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::cleaner::candidates::DEFAULT_LARGE_FILE_SCAN_BYTES;
   use crate::cleaner::types::{CleanMethod, CleanedItemResult, CleanupItem, RiskLevel, ScanReport};
 
   #[test]
@@ -698,12 +713,18 @@ mod tests {
 
   #[test]
   fn initial_checklist_contains_rules_and_ai_phase() {
-    let items = initial_items(ScanMode::Full);
+    let items = initial_items(ScanMode::Full, DEFAULT_LARGE_FILE_SCAN_BYTES);
     assert!(items.len() > 1);
     assert_eq!(items.last().unwrap().key, "ai-candidates");
     assert!(items.iter().any(|item| item.key == "large-files"));
-    assert_eq!(initial_items(ScanMode::Candidates).len(), 1);
-    let rules_only = initial_items(ScanMode::Rules);
+    assert!(items
+      .iter()
+      .any(|item| item.title.contains("500 MB")));
+    assert_eq!(
+      initial_items(ScanMode::Candidates, DEFAULT_LARGE_FILE_SCAN_BYTES).len(),
+      1
+    );
+    let rules_only = initial_items(ScanMode::Rules, DEFAULT_LARGE_FILE_SCAN_BYTES);
     let active_rules = all_rules()
       .iter()
       .filter(|rule| !exclusions::is_excluded(&rule.id))

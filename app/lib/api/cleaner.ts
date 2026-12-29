@@ -52,11 +52,17 @@ export async function apiGetDriveInfo(): Promise<DriveInfo> {
   return { ...DEMO_DRIVE };
 }
 
-export async function apiStartScan(mode: ScanJobMode): Promise<ScanStateSnapshot> {
+export async function apiStartScan(
+  mode: ScanJobMode,
+  largeFileMinBytes?: number,
+): Promise<ScanStateSnapshot> {
   if (isTauriRuntime()) {
-    return invokeDesktop<ScanStateSnapshot>('start_scan', { mode });
+    return invokeDesktop<ScanStateSnapshot>('start_scan', {
+      mode,
+      largeFileMinBytes: largeFileMinBytes ?? null,
+    });
   }
-  return demoStartScan(mode);
+  return demoStartScan(mode, largeFileMinBytes);
 }
 
 export async function apiGetScanState(): Promise<ScanStateSnapshot> {

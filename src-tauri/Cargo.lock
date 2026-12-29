@@ -3326,13 +3326,15 @@ dependencies = [
 
 [[package]]
 name = "system-drive-cleaner"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glob",
  "rayon",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",

@@ -8,6 +8,7 @@ pub mod rules;
 pub mod scan;
 pub mod scan_job;
 pub mod types;
+pub mod updater;
 
 use candidates::CandidateStore;
 use scan_job::{ScanManager, ScanMode};
@@ -101,9 +102,11 @@ pub fn start_scan(
   app: AppHandle,
   manager: State<'_, ScanManager>,
   mode: Option<String>,
+  large_file_min_bytes: Option<u64>,
 ) -> Result<ScanStateSnapshot, String> {
   let mode = ScanMode::parse(mode)?;
-  Ok(manager.start(app, mode))
+  let large_file_min_bytes = candidates::normalize_large_file_threshold(large_file_min_bytes)?;
+  Ok(manager.start(app, mode, large_file_min_bytes))
 }
 
 #[tauri::command]
@@ -326,6 +329,26 @@ pub fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
   platform::relaunch_as_admin()?;
   app.exit(0);
   Ok(())
+}
+
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Result<updater::UpdateInfo, String> {
+  updater::check_update(&app).await
+}
+
+#[tauri::command]
+pub fn get_update_state() -> updater::UpdateSnapshot {
+  updater::snapshot()
+}
+
+#[tauri::command]
+pub fn start_update_download() -> Result<updater::UpdateSnapshot, String> {
+  updater::start_download()
+}
+
+#[tauri::command]
+pub fn install_update() -> Result<(), String> {
+  updater::install()
 }
 
 #[tauri::command]

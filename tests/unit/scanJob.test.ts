@@ -83,4 +83,23 @@ describe('演示模式扫描任务', () => {
     expect(cancelled.status).toBe('cancelled');
     expect(cancelled.items.some((item) => item.status === 'cancelled')).toBe(true);
   });
+
+  it('按传入的大文件阈值过滤演示大文件', async () => {
+    const GB = 1024 * 1024 * 1024;
+    const initial = demoStartScan('rules', 3 * GB);
+    expect(initial.items.find((item) => item.key === 'large-files')?.title).toContain(
+      '3072 MB',
+    );
+
+    await vi.waitFor(
+      () => {
+        expect(demoGetScanState().status).toBe('completed');
+      },
+      { timeout: 4_000 },
+    );
+
+    const largeFiles = demoGetScanState().report?.largeFiles ?? [];
+    expect(largeFiles).toHaveLength(1);
+    expect(largeFiles[0].sizeBytes).toBeGreaterThanOrEqual(3 * GB);
+  });
 });

@@ -8,6 +8,9 @@ import DashboardPage from '@/app/page';
 import SettingsPage from '@/app/settings/page';
 import { useLlm } from '@/app/lib/store/llm';
 import { resetCleanupStore, useCleanup } from '@/app/lib/store/cleanup';
+import { useSettings } from '@/app/lib/store/settings';
+import { useUpdate } from '@/app/lib/store/update';
+import type { UpdateInfo } from '@/app/lib/types';
 import { navigateTo } from '@/app/lib/navigation';
 import { prepareDemoState, renderWithAntd } from '../helpers/render';
 
@@ -540,6 +543,69 @@ describe('清理记录与设置', () => {
     expect(screen.getByTestId('open-repository')).toBeInTheDocument();
     expect(screen.getByTestId('open-author-blog')).toBeInTheDocument();
     expect(screen.queryByTestId('llm-endpoint')).not.toBeInTheDocument();
+  });
+
+  it('设置页可以调整大文件阈值并保存到本机', async () => {
+    const user = userEvent.setup();
+    renderWithAntd(<SettingsPage />);
+
+    expect(useSettings.getState().largeFileThresholdMb).toBe(500);
+
+    const input = screen.getByTestId(
+      'settings-large-file-threshold',
+    ) as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, '1024');
+    await user.tab();
+
+    await waitFor(() => {
+      expect(useSettings.getState().largeFileThresholdMb).toBe(1024);
+    });
+    expect(
+      JSON.parse(window.localStorage.getItem('purgepop-settings-v1') ?? '{}')
+        .largeFileThresholdMb,
+    ).toBe(1024);
+
+    await user.click(screen.getByTestId('settings-large-file-threshold-reset'));
+    expect(useSettings.getState().largeFileThresholdMb).toBe(500);
+  });
+
+  it('设置页展示可更新版本与更新说明', () => {
+    const info: UpdateInfo = {
+      hasUpdate: true,
+      currentVersion: '0.13.0',
+      latestVersion: '0.14.0',
+      name: 'C-Drive PurgePop v0.14.0',
+      notes: '自动更新与自定义大文件阈值',
+      publishedAt: '2026-12-28T00:00:00Z',
+      htmlUrl: 'https://example.invalid/releases/v0.14.0',
+      assetName: 'C-Drive.PurgePop_0.14.0_x64-setup.exe',
+      assetUrl: 'https://example.invalid/download/setup.exe',
+      assetSize: 2048,
+      assetDigest: `sha256:${'a'.repeat(64)}`,
+      downloadAvailable: true,
+    };
+    useUpdate.setState({
+      info,
+      download: {
+        status: 'idle',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        version: null,
+        installerPath: null,
+        message: null,
+      },
+    });
+
+    renderWithAntd(<SettingsPage />);
+
+    expect(screen.getByTestId('settings-update-available')).toHaveTextContent(
+      'v0.14.0',
+    );
+    expect(screen.getByTestId('settings-update-available')).toHaveTextContent(
+      '自动更新与自定义大文件阈值',
+    );
+    expect(screen.getByTestId('settings-check-update')).toBeDisabled();
   });
 });
 

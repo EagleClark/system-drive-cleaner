@@ -19,7 +19,9 @@ const CACHE_MIN_BYTES: u64 = 24 * 1024 * 1024;
 const CACHE_MIN_AGE_DAYS: u64 = 30;
 const LARGE_DIR_MIN_BYTES: u64 = 512 * 1024 * 1024;
 const LARGE_FILE_MIN_BYTES: u64 = 50 * 1024 * 1024;
-const LARGE_FILE_SCAN_MIN_BYTES: u64 = 500 * 1024 * 1024;
+pub const DEFAULT_LARGE_FILE_SCAN_BYTES: u64 = 500 * 1024 * 1024;
+pub const MIN_LARGE_FILE_SCAN_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_LARGE_FILE_SCAN_BYTES: u64 = 10240 * 1024 * 1024;
 const LARGE_FILE_MIN_AGE_DAYS: u64 = 14;
 const CACHE_CANDIDATE_LIMIT: usize = 20;
 const LARGE_DIR_CANDIDATE_LIMIT: usize = 20;
@@ -27,6 +29,15 @@ const FILE_CANDIDATE_LIMIT: usize = 12;
 const TOTAL_CANDIDATE_LIMIT: usize = 52;
 const LARGE_FILE_SCAN_LIMIT: usize = 100;
 const TREE_CHILD_LIMIT: usize = 200;
+
+/// 校验前端传入的大文件阈值；未提供时使用默认的 500 MB。
+pub fn normalize_large_file_threshold(value: Option<u64>) -> Result<u64, String> {
+  let bytes = value.unwrap_or(DEFAULT_LARGE_FILE_SCAN_BYTES);
+  if !(MIN_LARGE_FILE_SCAN_BYTES..=MAX_LARGE_FILE_SCAN_BYTES).contains(&bytes) {
+    return Err("大文件阈值必须在 50 MB 到 10240 MB 之间。".into());
+  }
+  Ok(bytes)
+}
 
 #[derive(Default)]
 pub struct CandidateStore(pub Mutex<Vec<AiCandidate>>);
@@ -343,6 +354,7 @@ fn collect_large_file_candidates(
   root: &Path,
   collector: &mut CandidateCollector,
   cancel: &AtomicBool,
+  large_file_min_bytes: u64,
 ) {
   if !root.is_dir() {
     return;
@@ -380,7 +392,7 @@ fn collect_large_file_candidates(
 
       if !metadata.is_file()
         || metadata.len() < LARGE_FILE_MIN_BYTES
-        || metadata.len() >= LARGE_FILE_SCAN_MIN_BYTES
+        || metadata.len() >= large_file_min_bytes
       {
         continue;
       }
@@ -452,6 +464,7 @@ fn collect_large_file_scan(
   root: &Path,
   collector: &mut CandidateCollector,
   cancel: &AtomicBool,
+  large_file_min_bytes: u64,
 ) {
   if !root.is_dir() {
     return;
@@ -483,7 +496,7 @@ fn collect_large_file_scan(
         stack.push(path);
         continue;
       }
-      if !metadata.is_file() || metadata.len() < LARGE_FILE_SCAN_MIN_BYTES {
+      if !metadata.is_file() || metadata.len() < large_file_min_bytes {
         continue;
       }
       if is_under_any(&path, &collector.builtin_roots) {
@@ -514,16 +527,19 @@ fn collect_large_file_scan(
   }
 }
 
-/// 用户目录中超过 500 MB 的独立文件。已经由内置清理规则覆盖的路径
+/// 用户目录中达到阈值（默认 500 MB）的独立文件。已经由内置清理规则覆盖的路径
 /// 交给规则项处理，不再重复出现在大文件列表里。
-pub fn scan_large_files_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, String> {
+pub fn scan_large_files_sync(
+  cancel: &AtomicBool,
+  large_file_min_bytes: u64,
+) -> Result<Vec<AiCandidate>, String> {
   if cancel.load(Ordering::Relaxed) {
     return Err("SCAN_CANCELLED".into());
   }
 
   let profile = env_path("USERPROFILE").ok_or_else(|| "无法定位当前用户目录。".to_string())?;
   let mut collector = CandidateCollector::new();
-  collect_large_file_scan(&profile, &mut collector, cancel);
+  collect_large_file_scan(&profile, &mut collector, cancel, large_file_min_bytes);
   if cancel.load(Ordering::Relaxed) {
     return Err("SCAN_CANCELLED".into());
   }
@@ -697,7 +713,10 @@ fn dedupe_candidates(candidates: Vec<AiCandidate>) -> Vec<AiCandidate> {
 /// 从 AppData 中寻找长期未变化的大缓存/日志、用户目录和 AppData 下的
 /// 未分类大目录，以及 Downloads/Desktop 中较大的旧安装包、压缩包和镜像。
 /// 只读取元数据，不读取文件内容。
-pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, String> {
+pub fn scan_candidates_sync(
+  cancel: &AtomicBool,
+  large_file_min_bytes: u64,
+) -> Result<Vec<AiCandidate>, String> {
   if cancel.load(Ordering::Relaxed) {
     return Err("SCAN_CANCELLED".into());
   }
@@ -761,7 +780,7 @@ pub fn scan_candidates_sync(cancel: &AtomicBool) -> Result<Vec<AiCandidate>, Str
     .par_iter()
     .flat_map_iter(|root| {
       let mut collector = CandidateCollector::new();
-      collect_large_file_candidates(root, &mut collector, cancel);
+      collect_large_file_candidates(root, &mut collector, cancel, large_file_min_bytes);
       collector.candidates
     })
     .collect();
@@ -1310,9 +1329,30 @@ mod tests {
   }
 
   #[test]
+  fn large_file_threshold_defaults_and_bounds() {
+    assert_eq!(
+      normalize_large_file_threshold(None).unwrap(),
+      DEFAULT_LARGE_FILE_SCAN_BYTES
+    );
+    assert_eq!(
+      normalize_large_file_threshold(Some(MIN_LARGE_FILE_SCAN_BYTES)).unwrap(),
+      MIN_LARGE_FILE_SCAN_BYTES
+    );
+    assert_eq!(
+      normalize_large_file_threshold(Some(MAX_LARGE_FILE_SCAN_BYTES)).unwrap(),
+      MAX_LARGE_FILE_SCAN_BYTES
+    );
+    assert!(normalize_large_file_threshold(Some(MIN_LARGE_FILE_SCAN_BYTES - 1)).is_err());
+    assert!(normalize_large_file_threshold(Some(MAX_LARGE_FILE_SCAN_BYTES + 1)).is_err());
+  }
+
+  #[test]
   fn cancelled_candidate_scan_returns_error() {
     let cancel = AtomicBool::new(true);
-    assert_eq!(scan_candidates_sync(&cancel).unwrap_err(), "SCAN_CANCELLED");
+    assert_eq!(
+      scan_candidates_sync(&cancel, DEFAULT_LARGE_FILE_SCAN_BYTES).unwrap_err(),
+      "SCAN_CANCELLED"
+    );
   }
 
   #[test]
