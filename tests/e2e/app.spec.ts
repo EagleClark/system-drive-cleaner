@@ -28,11 +28,12 @@ test.describe('导航、主题与布局', () => {
     await expect(page.getByTestId('safe-cleanable-bytes')).toHaveText('10.5 GB');
     await expect(page.getByTestId('demo-banner')).toBeVisible();
 
-    await expect(page.getByTestId('theme-option-system')).toBeVisible();
-    await expect(page.getByTestId('theme-option-light')).toBeVisible();
-    await expect(page.getByTestId('theme-option-dark')).toBeVisible();
+    const themeButton = page.getByTestId('theme-toggle');
+    await expect(themeButton).toBeVisible();
+    await expect(themeButton).toHaveAttribute('aria-label', /深色主题/);
 
-    await page.getByTestId('theme-option-light').click();
+    // 深色 → 浅色
+    await themeButton.click();
     await expect
       .poll(() =>
         page.evaluate(() => document.documentElement.classList.contains('app-theme-light')),
@@ -46,31 +47,36 @@ test.describe('导航、主题与布局', () => {
       .evaluate((element) => window.getComputedStyle(element).color);
     expect(sidebarTitleColor).toBe('rgb(20, 36, 29)');
 
-    await page.getByTestId('theme-option-dark').click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => document.documentElement.classList.contains('app-theme-dark')),
-      )
-      .toBe(true);
-    await expect
-      .poll(() =>
-        page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
-      )
-      .toBe('dark');
-
-    await page.getByTestId('theme-option-system').click();
+    // 浅色 → 跟随系统
+    await themeButton.click();
     await expect
       .poll(() =>
         page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
       )
       .toBe('system');
+    await expect(themeButton).toHaveAttribute('aria-label', /跟随系统/);
+
+    // 跟随系统时随系统深浅色实时切换
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect
       .poll(() =>
         page.evaluate(() => document.documentElement.classList.contains('app-theme-dark')),
       )
       .toBe(true);
-    await page.getByTestId('theme-option-light').click();
+
+    // 跟随系统 → 深色 → 浅色
+    await themeButton.click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
+      )
+      .toBe('dark');
+    await themeButton.click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('purgepop-theme-preference')),
+      )
+      .toBe('light');
 
     await page.reload();
     await waitForScan(page);
@@ -165,6 +171,31 @@ test.describe('导航、主题与布局', () => {
     });
     expect(narrowOverflow.document).toBeLessThanOrEqual(0);
     expect(narrowOverflow.content).toBeLessThanOrEqual(1);
+  });
+
+  test('收起侧栏后切换页面与刷新仍保持收起', async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 780 });
+    await openDashboardAfterFirstScan(page);
+
+    const collapsedSider = page.locator('.ant-layout-sider-collapsed');
+    await expect(collapsedSider).toHaveCount(0);
+
+    await page.getByTestId('sider-toggle').click();
+    await expect(collapsedSider).toBeVisible();
+
+    await page.getByTestId('nav-/history').click();
+    await expect(page).toHaveURL(/\/history$/);
+    await expect(collapsedSider).toBeVisible();
+
+    await page.reload();
+    await waitForScan(page);
+    await expect(collapsedSider).toBeVisible();
+
+    await page.getByTestId('sider-toggle').click();
+    await expect(collapsedSider).toHaveCount(0);
+    await page.getByTestId('nav-/cleanup').click();
+    await expect(page).toHaveURL(/\/cleanup$/);
+    await expect(collapsedSider).toHaveCount(0);
   });
 
   test('清理页里的扫描进度在默认宽度没有横向溢出', async ({ page }) => {

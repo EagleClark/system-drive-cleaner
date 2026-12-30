@@ -26,26 +26,26 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   '/about': <InfoCircleOutlined />,
 };
 
-const THEME_OPTIONS: Array<{
-  value: ThemePreference;
-  label: string;
-  title: string;
-  icon: React.ReactNode;
-}> = [
-  {
-    value: 'system',
-    label: '系统',
-    title: '跟随系统',
-    icon: <DesktopOutlined />,
-  },
-  { value: 'light', label: '浅色', title: '浅色主题', icon: <SunOutlined /> },
-  { value: 'dark', label: '深色', title: '深色主题', icon: <MoonOutlined /> },
-];
+const THEME_CYCLE: ThemePreference[] = ['dark', 'light', 'system'];
+
+const THEME_LABELS: Record<ThemePreference, string> = {
+  system: '跟随系统',
+  light: '浅色主题',
+  dark: '深色主题',
+};
+
+const THEME_ICONS: Record<ThemePreference, React.ReactNode> = {
+  system: <DesktopOutlined />,
+  light: <SunOutlined />,
+  dark: <MoonOutlined />,
+};
 
 export default function Aside() {
   const pathname = usePathname();
   const { setPreference, preference } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.4');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.5');
+  const nextPreference =
+    THEME_CYCLE[(THEME_CYCLE.indexOf(preference) + 1) % THEME_CYCLE.length];
 
   return (
     <div className="app-sidebar">
@@ -95,33 +95,17 @@ export default function Aside() {
           <InfoCircleOutlined />
           <span className="app-sidebar-label">关于与隐私</span>
         </AppLink>
-        <div
-          className="app-sidebar-theme"
-          role="group"
-          aria-label="外观主题"
-          data-testid="theme-switcher"
+        <button
+          type="button"
+          className="app-sidebar-footer-item"
+          title={`外观主题：${THEME_LABELS[preference]}（点击切换为${THEME_LABELS[nextPreference]}）`}
+          aria-label={`外观主题：${THEME_LABELS[preference]}，点击切换为${THEME_LABELS[nextPreference]}`}
+          data-testid="theme-toggle"
+          onClick={() => setPreference(nextPreference)}
         >
-          {THEME_OPTIONS.map((option) => {
-            const active = preference === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                className={`app-sidebar-theme-option${
-                  active ? ' is-active' : ''
-                }`}
-                title={option.title}
-                aria-label={option.title}
-                aria-pressed={active}
-                onClick={() => setPreference(option.value)}
-                data-testid={`theme-option-${option.value}`}
-              >
-                <span className="app-sidebar-theme-icon">{option.icon}</span>
-                <span className="app-sidebar-label">{option.label}</span>
-              </button>
-            );
-          })}
-        </div>
+          {THEME_ICONS[preference]}
+          <span className="app-sidebar-label">{THEME_LABELS[preference]}</span>
+        </button>
         <div className="app-sidebar-version">v{version}</div>
       </div>
     </div>

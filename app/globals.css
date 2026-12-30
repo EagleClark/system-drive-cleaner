@@ -612,48 +612,6 @@ kbd {
   background: var(--sider-hover);
 }
 
-.app-sidebar-theme {
-  display: flex;
-  gap: 4px;
-  padding: 4px 0 2px;
-}
-
-.app-sidebar-theme-option {
-  display: inline-flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  height: 44px;
-  padding: 0 4px;
-  color: var(--sider-footer-text);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 600;
-  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
-}
-
-.app-sidebar-theme-option:hover {
-  color: var(--sider-footer-hover);
-  background: var(--sider-hover);
-}
-
-.app-sidebar-theme-option.is-active {
-  color: var(--sider-active-icon);
-  background: var(--sider-active-bg);
-  border-color: var(--sider-active-border);
-}
-
-.app-sidebar-theme-icon {
-  display: inline-flex;
-  font-size: 15px;
-}
-
 .app-sidebar-version {
   padding: 8px 12px 0;
   font-family: var(--font-display);
@@ -688,16 +646,6 @@ kbd {
   gap: 0;
   padding-left: 0;
   padding-right: 0;
-}
-
-.ant-layout-sider-collapsed .app-sidebar-theme {
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ant-layout-sider-collapsed .app-sidebar-theme-option {
-  flex: 0 0 36px;
-  height: 36px;
 }
 
 /* ==========================================================================

@@ -95,17 +95,19 @@ export default function AppProviders(props: {
   const initSettings = useSettings((state) => state.init);
   const collapsed = useUi((state) => state.collapsed);
   const setAutoCollapsed = useUi((state) => state.setAutoCollapsed);
+  const initUi = useUi((state) => state.init);
   const ready = useCleanup((state) => state.ready);
   const scanning = useCleanup((state) => state.scanning);
   const settingsInitialized = useSettings((state) => state.initialized);
   const autoCheckUpdates = useSettings((state) => state.autoCheckUpdates);
 
   useEffect(() => {
+    initUi();
     initSettings();
     init();
     initLlm();
     void useCleanup.getState().bootstrap();
-  }, [init, initLlm, initSettings]);
+  }, [init, initLlm, initSettings, initUi]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('app-theme-dark', theme === 'dark');
