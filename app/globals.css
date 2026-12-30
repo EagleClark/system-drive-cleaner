@@ -291,6 +291,99 @@ a {
   color: inherit;
 }
 
+/*
+ * Ant Design 的全局 `a:hover` 会覆盖自绘链接的文字颜色（悬停时变成蓝色）。
+ * 这里用更高优先级为各链接在静止 / 悬停 / 焦点 / 访问状态下锁定配色。
+ */
+.app-root a.action-link-primary,
+.app-root a.action-link-primary:visited,
+.app-root a.action-link-primary:hover,
+.app-root a.action-link-primary:focus,
+.app-root a.action-link-primary:active {
+  color: var(--primary-ink);
+}
+
+.app-root a.action-link-primary:hover {
+  background: var(--primary-hover);
+}
+
+.app-root a.action-link-primary:active {
+  background: var(--primary-active);
+}
+
+.app-root a.action-link-ghost,
+.app-root a.action-link-ghost:visited,
+.app-root a.action-link-ghost:hover,
+.app-root a.action-link-ghost:focus,
+.app-root a.action-link-ghost:active {
+  color: var(--ink);
+}
+
+.app-root a.text-link,
+.app-root a.text-link:visited,
+.app-root a.text-link:hover,
+.app-root a.text-link:focus,
+.app-root a.text-link:active {
+  color: var(--accent);
+}
+
+.app-root a.model-chip,
+.app-root a.model-chip:visited,
+.app-root a.model-chip:focus,
+.app-root a.model-chip:active {
+  color: var(--muted);
+}
+
+.app-root a.model-chip.is-ready,
+.app-root a.model-chip.is-ready:visited {
+  color: var(--accent);
+}
+
+.app-root a.model-chip:hover,
+.app-root a.model-chip.is-ready:hover {
+  color: var(--accent);
+}
+
+.app-root a.app-header-scan-state,
+.app-root a.app-header-scan-state:visited,
+.app-root a.app-header-scan-state:hover,
+.app-root a.app-header-scan-state:focus,
+.app-root a.app-header-scan-state:active {
+  color: var(--accent);
+}
+
+.app-root a.page-scan-link,
+.app-root a.page-scan-link:visited,
+.app-root a.page-scan-link:focus,
+.app-root a.page-scan-link:active {
+  color: var(--ink-2);
+}
+
+.app-root a.page-scan-link:hover {
+  color: var(--accent);
+}
+
+.app-root a.app-sidebar-item {
+  color: var(--sider-item-text);
+}
+
+.app-root a.app-sidebar-item:hover,
+.app-root a.app-sidebar-item.is-active,
+.app-root a.app-sidebar-item:visited {
+  color: var(--sider-item-hover-text);
+}
+
+.app-root a.app-sidebar-footer-item,
+.app-root a.app-sidebar-footer-item:visited,
+.app-root a.app-sidebar-footer-item:focus,
+.app-root a.app-sidebar-footer-item:active {
+  color: var(--sider-footer-text);
+}
+
+.app-root a.app-sidebar-footer-item:hover {
+  color: var(--sider-footer-hover);
+}
+
 button,
 input,
 select,

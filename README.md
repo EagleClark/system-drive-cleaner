@@ -6,11 +6,11 @@
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.14.3**
+当前版本：**v0.14.4**
 
 ![C: 删删乐 空间概览](docs/screenshots/overview.png)
 
-> 界面截图来自浏览器演示模式（示例数据），展示 v0.14.3 的布局；不同机器上的真实扫描结果会不同。
+> 界面截图来自浏览器演示模式（示例数据），展示 v0.14.4 的布局；不同机器上的真实扫描结果会不同。
 
 ## 为什么是 C: 删删乐
 
@@ -270,7 +270,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 当前基线：
 
 - Vitest：71 项通过；
-- Playwright：15 项通过；
+- Playwright：16 项通过；
 - Rust：68 项通过；另有 2 项真实回收站集成测试默认忽略，需要手动执行 `--ignored`。
 
 ## 构建与发布
@@ -284,7 +284,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.3_x64-setup.exe
+src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.4_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -292,8 +292,8 @@ src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.14.3_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.14.3
-git push origin v0.14.3
+git tag v0.14.4
+git push origin v0.14.4
 ```
 
 ## 已知限制
@@ -333,6 +333,11 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求当前协议对应的模型列表接口（OpenAI `/models`、Anthropic `/v1/models`、Gemini `/models`、Ollama `/api/tags`），不会上传任何本机文件数据。
+
+## v0.14.4 更新摘要
+
+1. **修复按钮悬停文字变蓝**：Ant Design 的全局 `a:hover` 会覆盖自绘按钮和链接的文字颜色；现在为「查看清理建议」等主按钮、文本链接、模型状态、侧栏导航补齐静止 / 悬停 / 焦点 / 访问状态的高优先级配色，悬停保持白字墨绿底。
+2. **应用图标换风格**：改为暖奶油底 + 墨绿 C + 珊瑚色冒号的扁平贴纸风，加入暖色错位投影与暖色底光，彻底替换此前的深绿底发光风格；重新生成全部尺寸图标与安装包图标。
 
 ## v0.14.3 更新摘要
 

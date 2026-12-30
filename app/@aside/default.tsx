@@ -45,7 +45,7 @@ const THEME_OPTIONS: Array<{
 export default function Aside() {
   const pathname = usePathname();
   const { setPreference, preference } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.3');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.4');
 
   return (
     <div className="app-sidebar">

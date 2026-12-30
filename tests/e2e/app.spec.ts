@@ -123,6 +123,21 @@ test.describe('导航、主题与布局', () => {
     expect(cacheAfter).toBe(cacheBefore);
   });
 
+  test('主操作按钮悬停时保持白字墨绿底', async ({ page }) => {
+    await openDashboardAfterFirstScan(page);
+    const button = page.locator('.scan-summary-actions .action-link-primary');
+
+    await expect(button).toBeVisible();
+    expect(await button.evaluate((element) => getComputedStyle(element).color)).toBe(
+      'rgb(255, 255, 255)',
+    );
+
+    await button.hover();
+    await expect
+      .poll(() => button.evaluate((element) => getComputedStyle(element).color))
+      .toBe('rgb(255, 255, 255)');
+  });
+
   test('默认窗口宽度和收起侧栏时都没有横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 1180, height: 780 });
     await openDashboardAfterFirstScan(page);
