@@ -33,7 +33,6 @@ export function RelaunchButton({
       block={block}
       size={size}
       type="primary"
-      ghost
       icon={<SafetyCertificateOutlined />}
       loading={loading}
       disabled={!isDesktop}

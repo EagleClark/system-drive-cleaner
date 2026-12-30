@@ -4,7 +4,7 @@ import { theme as antdTheme, type ThemeConfig } from 'antd';
  * Ant Design 主题令牌。
  *
  * 取值与 `app/globals.css` 中的 CSS 变量保持同一套色板与尺度：
- * - 深色：薄荷色主色 + 深色文字（主按钮与自绘按钮观感一致）
+ * - 深色：墨绿主按钮 + 白色文字，薄荷色只用于文字、图标与焦点等强调
  * - 浅色：墨绿主色 + 白色文字
  * - 字号、圆角、控件高度与 CSS 里的 --text-* / --radius-* / 控件尺寸对齐
  */
@@ -12,14 +12,18 @@ const FONT_FAMILY =
   '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
 
 const DARK = {
-  primary: '#73e4b6',
-  primaryHover: '#8cebc3',
-  primaryActive: '#5fd6a6',
+  primary: '#0d7459',
+  primaryHover: '#0f8063',
+  primaryActive: '#0a6149',
+  primaryText: '#73e4b6',
+  primaryTextHover: '#8cebc3',
+  primaryTextActive: '#5fd6a6',
   primaryBg: 'rgba(115, 228, 182, 0.12)',
   primaryBgHover: 'rgba(115, 228, 182, 0.2)',
   primaryBorder: '#3fae86',
   primaryBorderHover: '#5fd6a6',
-  onSolid: '#042018',
+  onPrimary: '#ffffff',
+  onDanger: '#2b0f0b',
   info: '#7cc4ff',
   success: '#73e4b6',
   warning: '#edbd68',
@@ -37,7 +41,7 @@ const DARK = {
   borderSecondary: 'rgba(187, 225, 207, 0.11)',
   split: 'rgba(187, 225, 207, 0.09)',
   focusRing: 'rgba(115, 228, 182, 0.4)',
-  primaryShadow: '0 6px 16px rgba(115, 228, 182, 0.16)',
+  primaryShadow: '0 6px 16px rgba(0, 0, 0, 0.28)',
   dangerShadow: '0 6px 16px rgba(255, 135, 119, 0.18)',
   segmentedTrack: 'rgba(255, 255, 255, 0.05)',
   segmentedSelected: '#1d3129',
@@ -48,13 +52,17 @@ const DARK = {
 
 const LIGHT = {
   primary: '#0b7a56',
-  primaryHover: '#0f8f67',
-  primaryActive: '#096646',
+  primaryHover: '#0a6f4f',
+  primaryActive: '#086040',
+  primaryText: '#0b7a56',
+  primaryTextHover: '#0f8f67',
+  primaryTextActive: '#096646',
   primaryBg: 'rgba(11, 122, 86, 0.08)',
   primaryBgHover: 'rgba(11, 122, 86, 0.14)',
   primaryBorder: '#0b7a56',
   primaryBorderHover: '#0f8f67',
-  onSolid: '#ffffff',
+  onPrimary: '#ffffff',
+  onDanger: '#ffffff',
   info: '#1f5fbf',
   success: '#0a7350',
   warning: '#8f570f',
@@ -98,9 +106,9 @@ export function buildThemeConfig(
       colorPrimaryBgHover: p.primaryBgHover,
       colorPrimaryBorder: p.primaryBorder,
       colorPrimaryBorderHover: p.primaryBorderHover,
-      colorPrimaryText: p.primary,
-      colorPrimaryTextHover: p.primaryHover,
-      colorPrimaryTextActive: p.primaryActive,
+      colorPrimaryText: p.primaryText,
+      colorPrimaryTextHover: p.primaryTextHover,
+      colorPrimaryTextActive: p.primaryTextActive,
       colorInfo: p.info,
       colorSuccess: p.success,
       colorWarning: p.warning,
@@ -150,9 +158,9 @@ export function buildThemeConfig(
         borderRadiusSM: 8,
         borderRadiusLG: 12,
         fontWeight: 600,
-        primaryColor: p.onSolid,
-        dangerColor: p.onSolid,
-        solidTextColor: p.onSolid,
+        primaryColor: p.onPrimary,
+        dangerColor: p.onDanger,
+        solidTextColor: p.onPrimary,
         primaryShadow: p.primaryShadow,
         dangerShadow: p.dangerShadow,
         defaultShadow: 'none',
@@ -161,7 +169,7 @@ export function buildThemeConfig(
         borderRadius: 10,
         activeShadow: `0 0 0 3px ${p.focusRing}`,
         hoverBorderColor: p.primaryBorderHover,
-        activeBorderColor: p.primary,
+        activeBorderColor: p.primaryBorder,
       },
       Select: {
         borderRadius: 10,
@@ -186,8 +194,7 @@ export function buildThemeConfig(
         borderRadiusSM: 4,
         colorPrimary: p.primary,
         colorPrimaryHover: p.primaryHover,
-        // 勾选标记默认是白色；深色主题的薄荷色底上改用深色勾选，保证对比度。
-        colorWhite: p.onSolid,
+        colorWhite: p.onPrimary,
       },
       Tooltip: {
         colorBgSpotlight: p.spotlight,

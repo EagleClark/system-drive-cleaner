@@ -1,6 +1,6 @@
 [package]
 name = "system-drive-cleaner"
-version = "0.14.2"
+version = "0.14.3"
 description = "C: 删删乐（C: PurgePop）— Windows C 盘分级清理与 LLM 辅助研判工具"
 authors = ["Eagle Clark"]
 license = "MIT"
