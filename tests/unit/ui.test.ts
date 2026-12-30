@@ -10,6 +10,9 @@ describe('侧栏状态', () => {
   it('手动收起后写入本机，并在重新初始化时恢复', () => {
     useUi.getState().toggleSider();
     expect(useUi.getState().collapsed).toBe(true);
+    expect(document.documentElement.classList.contains('app-sider-collapsed')).toBe(
+      true,
+    );
     expect(window.localStorage.getItem('purgepop-ui-v1')).toBe(
       '{"collapsed":true}',
     );
@@ -18,6 +21,9 @@ describe('侧栏状态', () => {
     useUi.getState().init();
     expect(useUi.getState().collapsed).toBe(true);
     expect(useUi.getState().userCollapsed).toBe(true);
+    expect(document.documentElement.classList.contains('app-sider-collapsed')).toBe(
+      true,
+    );
   });
 
   it('宽视口断点回调不会展开用户手动收起的侧栏', () => {

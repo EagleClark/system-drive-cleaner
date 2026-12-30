@@ -648,6 +648,39 @@ kbd {
   padding-right: 0;
 }
 
+/* 首帧前由内联脚本设置，避免整页跳转时侧栏先展开再收起 */
+html.app-sider-collapsed .app-sider {
+  width: 68px !important;
+  min-width: 68px !important;
+  max-width: 68px !important;
+  flex: 0 0 68px !important;
+}
+
+html.app-sider-collapsed .app-sidebar {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+html.app-sider-collapsed .app-sidebar-brand {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+html.app-sider-collapsed .app-sidebar-brand-text,
+html.app-sider-collapsed .app-sidebar-label,
+html.app-sider-collapsed .app-sidebar-version {
+  display: none;
+}
+
+html.app-sider-collapsed .app-sidebar-item,
+html.app-sider-collapsed .app-sidebar-footer-item {
+  justify-content: center;
+  gap: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
 /* ==========================================================================
    顶栏
    ========================================================================== */

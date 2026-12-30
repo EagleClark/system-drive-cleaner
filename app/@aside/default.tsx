@@ -43,7 +43,7 @@ const THEME_ICONS: Record<ThemePreference, React.ReactNode> = {
 export default function Aside() {
   const pathname = usePathname();
   const { setPreference, preference } = useTheme();
-  const version = useCleanup((state) => state.appInfo?.version ?? '0.14.5');
+  const version = useCleanup((state) => state.appInfo?.version ?? '0.15.0');
   const nextPreference =
     THEME_CYCLE[(THEME_CYCLE.indexOf(preference) + 1) % THEME_CYCLE.length];
 
