@@ -1,16 +1,16 @@
 # C: 删删乐 (C: PurgePop)
 
-<img src="docs/app-icon.svg" alt="C: 删删乐 / C: PurgePop" width="96" />
+<img src="docs/app-icon.png" alt="C: 删删乐 / C: PurgePop" width="96" />
 
 正式名称：**C盘删删乐 / C-Drive PurgePop**。中文界面使用“C: 删删乐”，英文名称为“C: PurgePop”，安装包和产品名使用 Windows 文件名安全的“C-Drive PurgePop”。
 
 **面向 Windows 10 / 11 的 C 盘分级清理工具。** 用 Tauri 2 + Next.js 16 构建，本地优先，支持按安全等级确认清理，也可以接入你自己的 LLM（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 或 Ollama 原生），辅助判断那些“拿不准”的缓存与旧文件。
 
-当前版本：**v0.15.0**
+当前版本：**v0.15.1**
 
 ![C: 删删乐 空间概览](docs/screenshots/overview.png)
 
-> 界面截图来自浏览器演示模式（示例数据），展示 v0.15.0 的布局；不同机器上的真实扫描结果会不同。
+> 界面截图来自浏览器演示模式（示例数据），展示 v0.15.1 的布局；不同机器上的真实扫描结果会不同。
 
 ## 为什么是 C: 删删乐
 
@@ -284,7 +284,7 @@ pnpm tauri build
 产物位于：
 
 ```text
-src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.15.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.15.1_x64-setup.exe
 ```
 
 安装包当前未做代码签名，首次运行可能出现 Windows SmartScreen 提示。
@@ -292,8 +292,8 @@ src-tauri/target/release/bundle/nsis/C-Drive PurgePop_0.15.0_x64-setup.exe
 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会在推送 `v*` 标签时构建 Windows 安装包并自动创建 GitHub Release。发布新版本时更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 中的版本号，然后：
 
 ```bash
-git tag v0.15.0
-git push origin v0.15.0
+git tag v0.15.1
+git push origin v0.15.1
 ```
 
 ## 已知限制
@@ -333,6 +333,11 @@ LLM 请求直接由本机发往你填写的接口。请求中的候选元数据�
 - 不读取、不发送文件内容；
 - 不发送扫描结果中的完整路径列表以外的系统信息。
 - 获取模型列表只请求当前协议对应的模型列表接口（OpenAI `/models`、Anthropic `/v1/models`、Gemini `/models`、Ollama `/api/tags`），不会上传任何本机文件数据。
+
+## v0.15.1 更新摘要
+
+1. **应用图标采用指定素材**：使用新的蓝色圆角图标（硬盘、AI 脑图、勾选与扫帚主题），裁掉透明噪点并居中补边后重新生成 32 / 128 / 256 / 512、ICO、ICNS 与安装包图标。
+2. **图标源文件调整为 PNG**：用 `app-icon.png` 作为主源文件，同步更新 README 与关于页图标显示。
 
 ## v0.15.0 更新摘要
 
